@@ -170,7 +170,15 @@ class DavJournal {
         throw Error("WebDAV 同步目录包含无法访问的版本文件");
       names.add(name);
       if (withSizes) {
-        const lenEl = item.getElementsByTagNameNS("DAV:", "getcontentlength")[0];
+        let lenEl = item.getElementsByTagNameNS("DAV:", "getcontentlength")[0];
+        if (!lenEl) {
+          for (const el of Array.from(item.getElementsByTagName("*"))) {
+            if (String(el.localName || el.nodeName || "").toLowerCase().endsWith("getcontentlength")) {
+              lenEl = el;
+              break;
+            }
+          }
+        }
         const lenVal = lenEl ? Number(String(lenEl.textContent || "").trim()) : NaN;
         sizes.set(name, Number.isFinite(lenVal) && lenVal >= 0 ? lenVal : null);
       }

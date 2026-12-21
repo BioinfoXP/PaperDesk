@@ -793,17 +793,29 @@ class OriginalReader {
       try {
         const wa = electronScreen?.getDisplayMatching(mb)?.workArea;
         if (wa) {
-          left = Math.max(wa.x + 12, Math.min(left, wa.x + wa.width - 330));
+          left = Math.max(wa.x + 12, Math.min(left, wa.x + wa.width - 336));
           bottom = Math.min(wa.y + wa.height - 12, bottom);
         }
       } catch {}
       baseX = left;
       baseBottom = bottom;
     }
-    const width = 316;
+    const width = 326;
     const height = 42;
-    dockEntries.forEach(([, dock], idx) => {
-      const y = Math.max(12, baseBottom - height - idx * (height + 8));
+    let autoIdx = 0;
+    dockEntries.forEach(([docId, dock]) => {
+      const custom = this.dockStates.get(docId)?.customPos;
+      if (custom && Number.isFinite(custom.x) && Number.isFinite(custom.y)) {
+        try {
+          const wa = electronScreen?.getDisplayMatching({ x: custom.x, y: custom.y, width, height })?.workArea;
+          const cx = wa ? Math.max(wa.x + 4, Math.min(custom.x, wa.x + wa.width - width - 4)) : custom.x;
+          const cy = wa ? Math.max(wa.y + 4, Math.min(custom.y, wa.y + wa.height - height - 4)) : custom.y;
+          dock.setBounds({ x: cx, y: cy, width, height });
+        } catch {}
+        return;
+      }
+      const y = Math.max(12, baseBottom - height - autoIdx * (height + 8));
+      autoIdx++;
       try {
         dock.setBounds({ x: baseX, y, width, height });
       } catch {}
@@ -838,14 +850,19 @@ class OriginalReader {
     const theme = await this.currentTheme();
     const mb = mainWin && !mainWin.isDestroyed() ? mainWin.getBounds() : { x: 0, y: 0, width: 1200, height: 800 };
     const idx = [...this.docks.values()].filter((w) => w && !w.isDestroyed()).length;
-    const width = 316;
+    const width = 326;
     const height = 42;
+    const savedPos = prev.customPos;
+    const initX = savedPos && Number.isFinite(savedPos.x) ? savedPos.x : mb.x + 14;
+    const initY = savedPos && Number.isFinite(savedPos.y)
+      ? savedPos.y
+      : Math.max(12, mb.y + mb.height - 14 - height - idx * (height + 8));
     dock = new this.BrowserWindow({
       parent: mainWin && !mainWin.isDestroyed() ? mainWin : undefined,
       width,
       height,
-      x: mb.x + 14,
-      y: Math.max(12, mb.y + mb.height - 14 - height - idx * (height + 8)),
+      x: initX,
+      y: initY,
       frame: false,
       transparent: true,
       resizable: false,
@@ -863,6 +880,13 @@ class OriginalReader {
       },
     });
     this.docks.set(id, dock);
+    // Remember custom dragged position so subsequent minimize/resize never snaps it back over content!
+    dock.on("moved", () => {
+      if (dock.isDestroyed()) return;
+      const b = dock.getBounds();
+      const st = this.dockStates.get(id) || {};
+      this.dockStates.set(id, { ...st, customPos: { x: b.x, y: b.y } });
+    });
     const onOwnerMove = () => this.repositionDocks();
     if (mainWin && !mainWin.isDestroyed()) {
       mainWin.on("move", onOwnerMove);
