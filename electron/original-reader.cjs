@@ -24,6 +24,7 @@ class OriginalReader {
     BrowserWindow,
     Menu,
     ipcMain,
+    globalShortcut = null,
     owner,
     onDocChanged = () => {},
   }) {
@@ -35,9 +36,11 @@ class OriginalReader {
       clipboard,
       BrowserWindow,
       Menu,
+      globalShortcut,
       owner,
       onDocChanged,
     });
+    this.hotkeyOwnerId = null;
     this.windows = /* @__PURE__ */ new Map();
     this.finders = /* @__PURE__ */ new Map();
     this.popups = /* @__PURE__ */ new Map();
@@ -656,14 +659,76 @@ class OriginalReader {
     return popup;
   }
 
+  unbindHotkeys(expectedId = null) {
+    if (expectedId && this.hotkeyOwnerId !== expectedId) return;
+    this.hotkeyOwnerId = null;
+    if (!this.globalShortcut) return;
+    for (const acc of [
+      "CommandOrControl+T",
+      "CommandOrControl+H",
+      "CommandOrControl+F",
+      "CommandOrControl+Shift+A",
+    ]) {
+      try {
+        this.globalShortcut.unregister(acc);
+      } catch {}
+    }
+  }
+
+  bindHotkeys(id, reader, actions) {
+    if (!this.globalShortcut || !reader || reader.isDestroyed()) return;
+    this.unbindHotkeys();
+    this.hotkeyOwnerId = id;
+    const reg = (acc, fn) => {
+      try {
+        this.globalShortcut.register(acc, () => {
+          if (reader.isDestroyed() || !reader.isFocused()) return;
+          fn();
+        });
+      } catch {}
+    };
+    reg("CommandOrControl+T", () => actions.onTranslate().catch(() => {}));
+    reg("CommandOrControl+H", () => actions.onHighlight().catch(() => {}));
+    reg("CommandOrControl+F", () => actions.onFind().catch(() => {}));
+    reg("CommandOrControl+Shift+A", () => actions.onDrawer().catch(() => {}));
+  }
+
   async grabSelection(reader) {
-    const prev = this.clipboard?.readText() || "";
+    const readClip = async () => {
+      try {
+        const val = await Promise.resolve(this.clipboard?.readText?.());
+        return typeof val === "string" ? val : "";
+      } catch {
+        return "";
+      }
+    };
+    const prev = await readClip();
+    const sentinel = `__PD_SEL_${Date.now()}_${Math.random().toString(36).slice(2)}__`;
+    let usedSentinel = false;
     try {
+      if (this.clipboard?.writeText) {
+        this.clipboard.writeText(sentinel);
+        usedSentinel = true;
+      }
       reader.webContents.copy();
-      await new Promise((r) => setTimeout(r, 90));
+      // Poll briefly (up to 320ms) for Chromium's OOPIF PDF plugin to flush the copied selection
+      for (let i = 0; i < 8; i++) {
+        await new Promise((r) => setTimeout(r, 40));
+        const cur = await readClip();
+        if (cur && cur !== sentinel) {
+          return cur;
+        }
+      }
     } catch {}
-    const next = this.clipboard?.readText() || "";
-    return next && next.trim() ? next : prev;
+    const next = await readClip();
+    if (usedSentinel && next === sentinel) {
+      // Nothing was copied — restore the user's previous clipboard cleanly
+      try {
+        this.clipboard.writeText(prev);
+      } catch {}
+      return "";
+    }
+    return next && next.trim() ? next : "";
   }
 
   async find(id) {
@@ -879,12 +944,24 @@ class OriginalReader {
       }
       return { opened: true, reused: true };
     }
+    let pdfW = 1040, pdfH = 820, pdfMinW = 640, pdfMinH = 440;
+    try {
+      const wa = electronScreen?.getPrimaryDisplay()?.workAreaSize;
+      if (wa) {
+        pdfMinW = Math.min(720, Math.max(560, Math.round(wa.width * 0.55)));
+        pdfMinH = Math.min(540, Math.max(400, Math.round(wa.height * 0.55)));
+        pdfW = Math.min(1040, Math.max(pdfMinW, Math.round(wa.width * 0.78)));
+        pdfH = Math.min(820, Math.max(pdfMinH, Math.round(wa.height * 0.82)));
+      }
+    } catch {}
     const title = "PDF 原文 · " + doc.title + " · PaperDesk",
       window = new this.BrowserWindow({
-        width: 1180,
-        height: 900,
-        minWidth: 720,
-        minHeight: 540,
+        width: pdfW,
+        height: pdfH,
+        minWidth: pdfMinW,
+        minHeight: pdfMinH,
+        center: true,
+        fullscreen: false,
         title,
         minimizable: true,
         maximizable: true,
@@ -900,6 +977,21 @@ class OriginalReader {
           partition: "pdf-original",
         },
       });
+    let lastShortcutAt = 0;
+    const triggerTranslate = async () => {
+      const now = Date.now();
+      if (now - lastShortcutAt < 260) return;
+      lastShortcutAt = now;
+      const txt = await this.grabSelection(window);
+      if (txt.trim()) await this.showPopup(id, { text: txt, autoTranslate: true });
+    };
+    const triggerHighlight = async () => {
+      const now = Date.now();
+      if (now - lastShortcutAt < 260) return;
+      lastShortcutAt = now;
+      const txt = await this.grabSelection(window);
+      if (txt.trim()) await this.addHighlightAndRefresh(id, { quote: txt, color: "yellow" });
+    };
     this.windows.set(id, window);
     window.setAutoHideMenuBar(false);
     window.setMenu(
@@ -930,20 +1022,12 @@ class OriginalReader {
             {
               label: "AI 翻译所选文字",
               accelerator: "CmdOrCtrl+T",
-              click: async () => {
-                const txt = await this.grabSelection(window);
-                if (txt.trim())
-                  await this.showPopup(id, { text: txt, autoTranslate: true });
-              },
+              click: () => triggerTranslate().catch(() => {}),
             },
             {
               label: "黄色荧光笔高亮所选文字",
               accelerator: "CmdOrCtrl+H",
-              click: async () => {
-                const txt = await this.grabSelection(window);
-                if (txt.trim())
-                  await this.addHighlightAndRefresh(id, { quote: txt, color: "yellow" });
-              },
+              click: () => triggerHighlight().catch(() => {}),
             },
             { type: "separator" },
             {
@@ -1004,19 +1088,10 @@ class OriginalReader {
         this.find(id).catch(() => {});
       } else if (key === "t" && !input.shift) {
         e.preventDefault();
-        this.grabSelection(window)
-          .then((txt) => {
-            if (txt.trim()) return this.showPopup(id, { text: txt, autoTranslate: true });
-          })
-          .catch(() => {});
+        triggerTranslate().catch(() => {});
       } else if (key === "h" && !input.shift) {
         e.preventDefault();
-        this.grabSelection(window)
-          .then((txt) => {
-            if (txt.trim())
-              return this.addHighlightAndRefresh(id, { quote: txt, color: "yellow" });
-          })
-          .catch(() => {});
+        triggerHighlight().catch(() => {});
       }
     });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -1032,6 +1107,14 @@ class OriginalReader {
       const m = String(url || "").match(/#page=(\d+)/i);
       if (m) this.rememberPage(id, Number(m[1]));
     });
+    const hotkeyActions = {
+      onTranslate: triggerTranslate,
+      onHighlight: triggerHighlight,
+      onFind: () => this.find(id),
+      onDrawer: () => this.toggleDrawer(id),
+    };
+    window.on("focus", () => this.bindHotkeys(id, window, hotkeyActions));
+    window.on("blur", () => this.unbindHotkeys(id));
     window.on("maximize", () => {
       const cur = this.dockStates.get(id) || {};
       this.dockStates.set(id, { ...cur, wasMaximized: true });
@@ -1041,9 +1124,11 @@ class OriginalReader {
       if (!cur.docked) this.dockStates.set(id, { ...cur, wasMaximized: false });
     });
     window.on("minimize", () => {
+      this.unbindHotkeys(id);
       this.dockToCorner(id, window, doc.title).catch(() => {});
     });
     window.on("closed", () => {
+      this.unbindHotkeys(id);
       this.cancelTranslate(id);
       const dock = this.docks.get(id);
       if (dock && !dock.isDestroyed()) dock.destroy();
@@ -1063,6 +1148,7 @@ class OriginalReader {
       window.setTitle(title);
       window.show();
       window.focus();
+      if (window.isFocused()) this.bindHotkeys(id, window, hotkeyActions);
       return { opened: true, reused: false };
     } catch (e) {
       window.destroy();
@@ -1070,6 +1156,7 @@ class OriginalReader {
     }
   }
   closeDocument(id) {
+    this.unbindHotkeys(id);
     this.cancelTranslate(id);
     const dock = this.docks.get(id);
     if (dock && !dock.isDestroyed()) dock.destroy();
@@ -1084,6 +1171,7 @@ class OriginalReader {
     this.windows.delete(id);
   }
   close() {
+    this.unbindHotkeys();
     for (const id of [...this.translateJobs.keys()]) this.cancelTranslate(id);
     for (const w of this.docks.values()) if (!w.isDestroyed()) w.destroy();
     this.docks.clear();

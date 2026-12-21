@@ -10,6 +10,8 @@ const {
   nativeImage,
   clipboard,
   Menu,
+  screen,
+  globalShortcut,
 } = require("electron");
 const fs = require("node:fs"),
   path = require("node:path"),
@@ -619,6 +621,7 @@ async function start() {
     BrowserWindow,
     Menu,
     ipcMain,
+    globalShortcut,
     owner: () => win,
     onDocChanged: (id) => {
       emit({ type: "library" });
@@ -1549,11 +1552,27 @@ async function start() {
         throw Error(e.message || "操作失败");
       }
     });
+  const wa = screen.getPrimaryDisplay().workArea;
+  const minW = Math.min(880, Math.max(680, Math.round(wa.width * 0.65)));
+  const minH = Math.min(560, Math.max(420, Math.round(wa.height * 0.65)));
+  const defaultW = Math.min(1320, Math.max(minW, Math.round(wa.width * 0.84)));
+  const defaultH = Math.min(840, Math.max(minH, Math.round(wa.height * 0.84)));
+  const savedWin = store.prefs().windowBounds;
+  const initW =
+    savedWin && Number.isFinite(savedWin.width) && savedWin.width >= minW && savedWin.width <= wa.width - 24
+      ? Math.round(savedWin.width)
+      : defaultW;
+  const initH =
+    savedWin && Number.isFinite(savedWin.height) && savedWin.height >= minH && savedWin.height <= wa.height - 24
+      ? Math.round(savedWin.height)
+      : defaultH;
   win = new BrowserWindow({
-    width: 1680,
-    height: 1050,
-    minWidth: 1080,
-    minHeight: 720,
+    width: initW,
+    height: initH,
+    minWidth: minW,
+    minHeight: minH,
+    center: true,
+    fullscreen: false,
     frame: false,
     title: "PaperDesk · 文献工作台",
     backgroundColor: "#f5f5f7",
@@ -1566,6 +1585,17 @@ async function start() {
       sandbox: true,
     },
   });
+  let saveBoundsTimer = null;
+  const persistBounds = () => {
+    if (!win || win.isDestroyed() || win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
+    clearTimeout(saveBoundsTimer);
+    saveBoundsTimer = setTimeout(() => {
+      if (!win || win.isDestroyed() || win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
+      const b = win.getBounds();
+      store?.pref?.("windowBounds", { width: b.width, height: b.height });
+    }, 400);
+  };
+  win.on("resize", persistBounds);
   win.webContents.on("context-menu", (_, p) => {
     const items = p.isEditable ? [{role:"undo",label:"撤销"},{role:"redo",label:"重做"},{type:"separator"},{role:"cut",label:"剪切"},{role:"copy",label:"复制"},{role:"paste",label:"粘贴"},{type:"separator"},{role:"selectAll",label:"全选"}] : [{role:"copy",label:"复制",enabled:!!p.selectionText},{role:"selectAll",label:"全选"}];
     Menu.buildFromTemplate(items).popup({window:win});
