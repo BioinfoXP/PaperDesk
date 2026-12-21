@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PaperDesk · 全景功能演示视频（1080p · 60fps）</title>
+  <meta name="description" content="PaperDesk — Local-First 科研文献管理与结论前置逐图精读工作台，3 分 56 秒 1080p 60fps 全景功能演示。" />
+  <link rel="icon" type="image/png" href="media/icon.png" />
+  <style>
+    :root {
+      --bg: #f5f5f7;
+      --surface: rgba(255, 255, 255, 0.86);
+      --surface-solid: #ffffff;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --border: rgba(0, 0, 0, 0.08);
+      --blue: #007aff;
+      --blue-soft: rgba(0, 122, 255, 0.1);
+      --blue-border: rgba(0, 122, 255, 0.28);
+      --shadow: 0 20px 60px rgba(0, 0, 0, 0.09), 0 2px 10px rgba(0, 0, 0, 0.04);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111113;
+        --surface: rgba(28, 28, 30, 0.86);
+        --surface-solid: #1c1c1e;
+        --text: #f5f5f7;
+        --muted: #98989d;
+        --border: rgba(255, 255, 255, 0.1);
+        --blue: #0a84ff;
+        --blue-soft: rgba(10, 132, 255, 0.16);
+        --blue-border: rgba(10, 132, 255, 0.35);
+        --shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: saturate(180%) blur(20px);
+      -webkit-backdrop-filter: saturate(180%) blur(20px);
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: inherit;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+    }
+    .brand-title {
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-solid);
+      color: var(--text);
+      transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+    }
+    .btn:hover {
+      border-color: var(--blue-border);
+      transform: translateY(-1px);
+    }
+    .btn.primary {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #ffffff;
+    }
+    .btn.primary:hover {
+      filter: brightness(1.06);
+    }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 24px 56px;
+    }
+    .hero-head {
+      margin-bottom: 20px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .hero-head h1 {
+      margin: 0 0 6px;
+      font-size: clamp(22px, 3vw, 30px);
+      letter-spacing: -0.02em;
+    }
+    .hero-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .speed-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+    }
+    .speed-group span {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 8px 0 10px;
+    }
+    .speed-btn {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .speed-btn.active {
+      background: var(--blue);
+      color: #fff;
+    }
+    .player-shell {
+      border-radius: 18px;
+      overflow: hidden;
+      background: #000;
+      box-shadow: var(--shadow);
+      border: 1px solid var(--border);
+      aspect-ratio: 16 / 9;
+      position: relative;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #000;
+    }
+    .chapter-header {
+      margin: 28px 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .chapter-header h2 {
+      margin: 0;
+      font-size: 17px;
+      letter-spacing: -0.01em;
+    }
+    .chapter-header small {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .chapters {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+      gap: 10px;
+    }
+    .chapter-card {
+      text-align: left;
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 13px;
+      border: 1px solid var(--border);
+      background: var(--surface-solid);
+      color: inherit;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    }
+    .chapter-card:hover {
+      border-color: var(--blue-border);
+      transform: translateY(-1px);
+    }
+    .chapter-card.active {
+      background: var(--blue-soft);
+      border-color: var(--blue);
+    }
+    .chapter-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .chapter-title {
+      font-weight: 600;
+      font-size: 13.5px;
+    }
+    .chapter-time {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--blue-soft);
+      color: var(--blue);
+      flex-shrink: 0;
+    }
+    .chapter-desc {
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    footer {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 18px 24px 36px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    footer a {
+      color: var(--blue);
+      text-decoration: none;
+    }
+    footer a:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="https://github.com/BioinfoXP/PaperDesk" target="_blank" rel="noopener">
+        <img src="media/icon.png" alt="PaperDesk" />
+        <div>
+          <div class="brand-title">PaperDesk</div>
+          <div class="brand-sub">你的研究，从读懂每一张 Figure 开始</div>
+        </div>
+      </a>
+      <div class="nav-actions">
+        <a class="btn" href="media/PaperDesk-v0.8.0-intro-zh.mp4" download>⬇ 下载 MP4 原片</a>
+        <a class="btn" href="https://github.com/BioinfoXP/PaperDesk" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
+        <a class="btn primary" href="https://github.com/BioinfoXP/PaperDesk/releases/latest" target="_blank" rel="noopener">下载 Windows 免安装版</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero-head">
+      <div>
+        <h1>🎬 PaperDesk 全景功能演示视频</h1>
+        <p>1080p · 60fps · 03:56 中文配音 · 点击下方任意章节可一键空降播放</p>
+      </div>
+      <div class="speed-group" aria-label="播放倍速">
+        <span>倍速</span>
+        <button type="button" class="speed-btn" data-rate="0.75">0.75×</button>
+        <button type="button" class="speed-btn active" data-rate="1">1×</button>
+        <button type="button" class="speed-btn" data-rate="1.25">1.25×</button>
+        <button type="button" class="speed-btn" data-rate="1.5">1.5×</button>
+        <button type="button" class="speed-btn" data-rate="2">2×</button>
+      </div>
+    </div>
+
+    <div class="player-shell">
+      <video id="demoVideo" controls playsinline preload="metadata" poster="media/video-cover.png">
+        <source src="media/PaperDesk-v0.8.0-intro-zh.mp4" type="video/mp4" />
+        您的浏览器暂不支持 HTML5 视频播放，请点击右上角「下载 MP4 原片」观看。
+      </video>
+    </div>
+
+    <div class="chapter-header">
+      <h2>📑 章节目录（点击跳转）</h2>
+      <small id="nowPlaying">当前章节：开场全景导览</small>
+    </div>
+
+    <section class="chapters" id="chapterGrid" aria-label="视频章节目录"></section>
+  </main>
+
+  <footer>
+    <span>PaperDesk · Peng Xia · School of Basic Medical Sciences, Lanzhou University</span>
+    <span>
+      <a href="https://github.com/BioinfoXP/PaperDesk" target="_blank" rel="noopener">GitHub</a> ·
+      <a href="https://github.com/BioinfoXP/PaperDesk/releases/latest" target="_blank" rel="noopener">Latest Release</a>
+    </span>
+  </footer>
+
+  <script>
+    const CHAPTERS = [
+      { start: 0,   label: "00:00", title: "开场全景导览", desc: "Local-First 科研定位与 9 大核心模块全景" },
+      { start: 18,  label: "00:18", title: "01 · 现代文献库管理", desc: "macOS 极简界面、三态阅读状态、智能视图与多标签筛选" },
+      { start: 38,  label: "00:38", title: "02 · 查重合并与自动化", desc: "DOI/标题查重无损合并、Watch Folder 与 BibTeX/Obsidian 导出" },
+      { start: 57,  label: "00:57", title: "03 · 整篇 AI 速读与队列", desc: "五维结构化整篇 AI 速读卡片与多篇后台批量解析队列" },
+      { start: 75,  label: "01:15", title: "04 · 结论前置逐图精读", desc: "自动提取高清 Figure、核心结论前置、A–Z 排序与裁切校正" },
+      { start: 96,  label: "01:36", title: "05 · PDF 划词翻译与荧光笔", desc: "页码记忆、Ctrl+T 悬浮流式翻译、四色荧光笔护原件" },
+      { start: 119, label: "01:59", title: "06 · 单图 AI 深度问答", desc: "独立多轮对话、附带原图/图注/正文、支持粘贴局部截图追问" },
+      { start: 139, label: "02:19", title: "07 · 跨文献多轮综合问答", desc: "最多勾选 20 篇横向对比，结论标注 [文献1] 出处" },
+      { start: 159, label: "02:39", title: "08 · DeepSeek V4 与多模型", desc: "deepseek-flash 视觉 + deepseek-v4-pro 推理与分任务路由" },
+      { start: 186, label: "03:06", title: "09 · 独立学术写作工作台", desc: "主图/补图驱动分章成稿、Crossref/PubMed 核验引文与导出 Word" },
+      { start: 207, label: "03:27", title: "10 · Ctrl+K · 深色 · WebDAV", desc: "全局命令面板、Apple Graphite 深色模式与 WebDAV 三方合并" },
+      { start: 226, label: "03:46", title: "尾声 · 本地优先与开源", desc: "数据全留本机，开源地址与免费使用说明" }
+    ];
+
+    const video = document.getElementById("demoVideo");
+    const grid = document.getElementById("chapterGrid");
+    const nowPlaying = document.getElementById("nowPlaying");
+    const cards = [];
+
+    CHAPTERS.forEach((ch, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chapter-card" + (idx === 0 ? " active" : "");
+      btn.innerHTML =
+        `<div class="chapter-top"><span class="chapter-title">${ch.title}</span><span class="chapter-time">${ch.label}</span></div>` +
+        `<div class="chapter-desc">${ch.desc}</div>`;
+      btn.addEventListener("click", () => {
+        video.currentTime = ch.start;
+        video.play().catch(() => {});
+        setActive(idx);
+      });
+      grid.appendChild(btn);
+      cards.push(btn);
+    });
+
+    function setActive(activeIdx) {
+      cards.forEach((c, i) => c.classList.toggle("active", i === activeIdx));
+      nowPlaying.textContent = "当前章节：" + CHAPTERS[activeIdx].title + "（" + CHAPTERS[activeIdx].label + "）";
+    }
+
+    video.addEventListener("timeupdate", () => {
+      const t = video.currentTime;
+      let idx = 0;
+      for (let i = CHAPTERS.length - 1; i >= 0; i--) {
+        if (t >= CHAPTERS[i].start - 0.3) {
+          idx = i;
+          break;
+        }
+      }
+      setActive(idx);
+    });
+
+    document.querySelectorAll(".speed-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const rate = Number(btn.dataset.rate) || 1;
+        video.playbackRate = rate;
+        document.querySelectorAll(".speed-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    // Support direct ?t=96 timestamp sharing
+    const qsT = Number(new URLSearchParams(location.search).get("t"));
+    if (Number.isFinite(qsT) && qsT > 0) {
+      video.addEventListener("loadedmetadata", () => {
+        video.currentTime = Math.min(qsT, video.duration || qsT);
+      }, { once: true });
+    }
+  </script>
+</body>
+</html>

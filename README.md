@@ -41,15 +41,15 @@
 
 <div align="center">
 
-<a href="https://github.com/BioinfoXP/PaperDesk/blob/master/docs/media/PaperDesk-v0.8.0-intro-zh.mp4" title="点击观看 PaperDesk v0.8.0 1080p 60fps 全景功能演示视频">
-  <img src="docs/media/video-cover.png" alt="PaperDesk v0.8.0 全景功能演示视频封面" width="100%" />
+<a href="https://bioinfoxp.github.io/PaperDesk/" title="点击在线播放 PaperDesk 1080p 60fps 全景功能演示视频（支持 12 章节一键跳转）">
+  <img src="docs/media/video-cover.png" alt="PaperDesk 全景功能演示视频封面" width="100%" />
 </a>
 
 <p>
   <sub>
-    🎬 <a href="https://github.com/BioinfoXP/PaperDesk/blob/master/docs/media/PaperDesk-v0.8.0-intro-zh.mp4"><strong>在线查看演示视频（1080p · 60fps · 中文配音）</strong></a>
+    🎬 <a href="https://bioinfoxp.github.io/PaperDesk/"><strong>点击直接在线播放（1080p · 60fps · 支持倍速与章节跳转）</strong></a>
     &nbsp;|&nbsp;
-    ⬇️ <a href="https://github.com/BioinfoXP/PaperDesk/raw/master/docs/media/PaperDesk-v0.8.0-intro-zh.mp4"><strong>直接下载 MP4 视频</strong></a>
+    ⬇️ <a href="https://github.com/BioinfoXP/PaperDesk/raw/master/docs/media/PaperDesk-v0.8.0-intro-zh.mp4"><strong>直接下载 MP4 原片</strong></a>
   </sub>
 </p>
 
