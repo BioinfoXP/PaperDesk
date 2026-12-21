@@ -45,6 +45,7 @@ jobs:
       - name: Build frontend & run full unit test suite
         run: |
           npm run build
+          python tests/make_fixture.py
           npm test
 
       - name: Package standalone Python PDF worker
