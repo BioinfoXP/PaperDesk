@@ -267,7 +267,8 @@ class WebDAVSync {
   }
   async request(url, options = {}) {
     const { headers } = this.credentials();
-    const method = (options.method || "GET").toUpperCase();
+    const { timeoutMs = 120000, ...fetchOpts } = options;
+    const method = (fetchOpts.method || "GET").toUpperCase();
     const retryableMethod = ["GET", "HEAD", "PROPFIND", "MKCOL"].includes(method);
     const retryableStatus = (status) =>
       retryableMethod
@@ -281,12 +282,12 @@ class WebDAVSync {
       }
       try {
         const r = await this.fetcher(url, {
-          ...options,
-          headers: { ...headers, ...options.headers },
+          ...fetchOpts,
+          headers: { ...headers, ...fetchOpts.headers },
           redirect: "error",
           signal: AbortSignal.any([
             this.controller?.signal || new AbortController().signal,
-            AbortSignal.timeout(120000),
+            AbortSignal.timeout(timeoutMs),
           ]),
         });
         if (r.status === 401 || r.status === 403)

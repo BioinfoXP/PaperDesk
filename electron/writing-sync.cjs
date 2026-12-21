@@ -12,8 +12,150 @@ class WritingSync {
   request(url,options){return this.transport.request(url,options);}
   async json(url,missing=false,{retry404=false}={}){const max=retry404?3:1;let r;for(let i=0;i<max;i++){if(i>0){this.controller?.signal.throwIfAborted();await new Promise(res=>setTimeout(res,350*i));}r=await this.request(url);if(r.status===404&&i<max-1){await r.body?.cancel().catch(()=>{});continue;}break;}if(missing&&r.status===404)return null;if(!r.ok)throw Error(`稿件同步读取失败（HTTP ${r.status}）`);const txt=(await boundedBody(r,7000000)).toString('utf8');return {value:JSON.parse(txt),etag:null};}
   async commit(id,{allowMissing=false}={}){if(!validHash(id))throw Error('稿件同步版本无效');if(this.commits.has(id))return this.commits.get(id);let r;try{r=this.w.record(id);}catch{const res=await this.json(this.url('commits/'+id+'.json'),allowMissing,{retry404:true});if(!res)return null;r=res.value;}validateRecord(r);if(hash(JSON.stringify(r))!==id)throw Error('稿件版本校验失败');this.commits.set(id,r);return r;}
-  async immutable(relative,bytes){const [dir,name]=relative.split('/');const known=this.remoteFiles?.[dir];if(known?.has(name))return false;const r=await this.request(this.url(relative),{method:'HEAD'});await r.body?.cancel();if(r.ok){known?.add(name);return false;}if(r.status!==404)throw Error(`稿件同步检查失败（HTTP ${r.status}）`);const put=await this.request(this.url(relative),{method:'PUT',headers:{'If-None-Match':'*','Content-Type':'application/octet-stream'},body:bytes});await put.body?.cancel();if(!put.ok&&put.status!==412)throw Error(`稿件同步上传失败（HTTP ${put.status}）`);const check=await this.request(this.url(relative));if(!check.ok)throw Error('稿件上传核验失败');const stored=await boundedBody(check,160000000);if(hash(stored)!==hash(bytes))throw Error('稿件上传内容校验失败，本地内容已保留');known?.add(name);return true;}
-  async files(r,download=false){if(r.kind!=='asset')return;for(const name of new Set([r.value.file,r.value.preview].filter(Boolean))){const file=this.w.file(r.projectId,name),expected=name.split('.')[0],token=r.projectId+'|'+name;if(this.validatedFiles?.has(token))continue;if(download){if(fs.existsSync(file)&&hash(fs.readFileSync(file))===expected){this.validatedFiles?.add(token);continue;}const res=await this.request(this.url('objects/'+name));if(!res.ok)throw Error('稿件原件下载失败');const size=Number(res.headers.get('content-length'));if(size>160000000)throw Error('远端素材超过限制');const bytes=await boundedBody(res,160000000);if(bytes.length>160000000||hash(bytes)!==expected)throw Error('稿件素材哈希校验失败');atomicWrite(file,bytes);}else{if(!fs.existsSync(file))throw Error('稿件原件缺失或损坏，已停止上传');const bytes=fs.readFileSync(file);if(hash(bytes)!==expected)throw Error('稿件原件缺失或损坏，已停止上传');await this.immutable('objects/'+name,bytes);}this.validatedFiles?.add(token);}}
+  async immutable(relative,bytes){
+    const [dir,name]=relative.split('/');
+    const known=this.remoteFiles?.[dir];
+    if(known?.has(name))return false;
+    const r=await this.request(this.url(relative),{method:'HEAD'});
+    await r.body?.cancel();
+    if(r.ok){known?.add(name);return false;}
+    if(r.status!==404)throw Error(`稿件同步检查失败（HTTP ${r.status}）`);
+    const put=await this.request(this.url(relative),{method:'PUT',timeoutMs:300000,headers:{'If-None-Match':'*','Content-Type':'application/octet-stream'},body:bytes});
+    await put.body?.cancel();
+    if(!put.ok&&put.status!==412)throw Error(`稿件同步上传失败（HTTP ${put.status}）`);
+    // For large binary assets (> 2 MB), verify via HEAD Content-Length first to avoid re-downloading
+    // 50+ MB TIFFs on every upload (which often drops mid-stream on rate-limited WebDAV servers).
+    if(bytes.length>2*1024*1024){
+      const head=await this.request(this.url(relative),{method:'HEAD'});
+      await head.body?.cancel();
+      const cl=Number(head.headers.get('content-length'));
+      if(head.ok&&cl===bytes.length){known?.add(name);return true;}
+    }
+    let verified=false;
+    for(let attempt=0;attempt<3;attempt++){
+      if(attempt>0){this.controller?.signal.throwIfAborted();await new Promise(res=>setTimeout(res,600*attempt));}
+      const check=await this.request(this.url(relative),{timeoutMs:300000,headers:{'Accept-Encoding':'identity'}});
+      if(!check.ok){await check.body?.cancel().catch(()=>{});continue;}
+      const stored=await boundedBody(check,160000000);
+      if(hash(stored)===hash(bytes)){verified=true;break;}
+    }
+    if(!verified)throw Error('稿件上传内容校验失败，本地内容已保留');
+    known?.add(name);
+    return true;
+  }
+  findLocalObject(name,expected){
+    const base=path.join(this.root,'manuscripts');
+    if(!fs.existsSync(base))return null;
+    try{
+      for(const ent of fs.readdirSync(base,{withFileTypes:true})){
+        if(!ent.isDirectory())continue;
+        const candidate=path.join(base,ent.name,'objects',name);
+        if(fs.existsSync(candidate)&&hash(fs.readFileSync(candidate))===expected)return candidate;
+      }
+    }catch{}
+    return null;
+  }
+  async downloadObject(name,expected){
+    const url=this.url('objects/'+name);
+    let partial=Buffer.alloc(0);
+    let expectedTotal=0;
+    let lastGot=0;
+    for(let attempt=0;attempt<4;attempt++){
+      if(attempt>0){
+        this.controller?.signal.throwIfAborted();
+        await new Promise(res=>setTimeout(res,700*attempt));
+      }
+      const headers={'Accept-Encoding':'identity'};
+      // Attempt HTTP Range resume if previous attempt received partial bytes before dropping
+      if(partial.length>0&&attempt<3){
+        headers.Range=`bytes=${partial.length}-`;
+      }else{
+        partial=Buffer.alloc(0);
+      }
+      let res;
+      try{
+        res=await this.request(url,{headers,timeoutMs:300000});
+      }catch(e){
+        if(this.controller?.signal.aborted||attempt>=3)throw e;
+        continue;
+      }
+      if(!res.ok&&res.status!==206){
+        await res.body?.cancel().catch(()=>{});
+        if(attempt>=3)throw Error(`稿件原件下载失败（HTTP ${res.status}）`);
+        continue;
+      }
+      let chunkBuf;
+      try{
+        if(res.status===206){
+          const cr=String(res.headers.get('content-range')||'').match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+          const start=cr?Number(cr[1]):-1;
+          if(cr&&cr[3]!=='*')expectedTotal=Number(cr[3]);
+          if(expectedTotal>160000000){await res.body?.cancel().catch(()=>{});throw Error('远端素材超过限制');}
+          chunkBuf=await boundedBody(res,160000000-partial.length);
+          partial=start===partial.length?Buffer.concat([partial,chunkBuf]):chunkBuf;
+        }else{
+          const cl=Number(res.headers.get('content-length')||0);
+          if(cl>160000000){await res.body?.cancel().catch(()=>{});throw Error('远端素材超过限制');}
+          if(cl>0)expectedTotal=cl;
+          partial=await boundedBody(res,160000000);
+        }
+      }catch(e){
+        if(this.controller?.signal.aborted||/超过.*限制/.test(e.message))throw e;
+        if(attempt>=3)throw e;
+        continue;
+      }
+      lastGot=partial.length;
+      if(partial.length<=160000000&&hash(partial)===expected){
+        return partial;
+      }
+      // If we reached full expectedTotal bytes yet hash still mismatches, reset partial and retry from byte 0
+      if(expectedTotal>0&&partial.length>=expectedTotal){
+        partial=Buffer.alloc(0);
+      }
+    }
+    const fmtMb=b=>b>0?(b/1048576).toFixed(2)+' MB':'0 B';
+    const shortName=name.slice(0,12)+'…'+path.extname(name);
+    throw Error(`稿件素材哈希校验失败（${shortName}，收到 ${fmtMb(lastGot)}${expectedTotal?` / 预期 ${fmtMb(expectedTotal)}`:''}，远端文件可能上传不完整，请在原设备重新同步修复）`);
+  }
+  async files(r,download=false,{allowSkip=false}={}){
+    if(r.kind!=='asset')return;
+    for(const name of new Set([r.value.file,r.value.preview].filter(Boolean))){
+      const file=this.w.file(r.projectId,name),expected=name.split('.')[0],token=r.projectId+'|'+name;
+      if(this.validatedFiles?.has(token))continue;
+      if(download){
+        if(fs.existsSync(file)&&hash(fs.readFileSync(file))===expected){
+          this.validatedFiles?.add(token);continue;
+        }
+        // Reuse verified content-addressed object already present in another manuscript project locally!
+        const donor=this.findLocalObject(name,expected);
+        if(donor){
+          atomicWrite(file,fs.readFileSync(donor));
+          this.validatedFiles?.add(token);continue;
+        }
+        try{
+          const bytes=await this.downloadObject(name,expected);
+          atomicWrite(file,bytes);
+        }catch(e){
+          // Never let a corrupted/missing remote binary of a deleted asset block syncing active manuscripts
+          if((allowSkip||r.value.deleted)&&!this.controller?.signal.aborted){
+            this.validatedFiles?.add(token);
+            continue;
+          }
+          throw e;
+        }
+      }else{
+        if(!fs.existsSync(file)){
+          const donor=this.findLocalObject(name,expected);
+          if(donor)atomicWrite(file,fs.readFileSync(donor));
+        }
+        if(!fs.existsSync(file))throw Error('稿件原件缺失或损坏，已停止上传');
+        const bytes=fs.readFileSync(file);
+        if(hash(bytes)!==expected)throw Error('稿件原件缺失或损坏，已停止上传');
+        await this.immutable('objects/'+name,bytes);
+      }
+      this.validatedFiles?.add(token);
+    }
+  }
   async sync(){
     const allRows=this.w.store.query('SELECT revision,id FROM writing_revisions');
     const marker=await this.json(this.url('sync-protocol.json'),true);
@@ -89,7 +231,22 @@ class WritingSync {
     // Skip deep historical parent walks for ephemeral AI task snapshots so legacy
     // multi-thousand-tick task chains cannot trigger recursion limits or bloat sync.
     const seen=new Set();
-    const load=async(id,key,visiting=new Set())=>{if(seen.has(id))return;this.controller?.signal.throwIfAborted();if(visiting.has(id)||visiting.size>2000)throw Error('稿件版本链异常');const r=await this.commit(id,{allowMissing:visiting.size>0});if(!r)return;if(r.key!==key)throw Error('稿件版本链归属不匹配');const next=new Set(visiting);next.add(id);if(r.kind!=='task'){for(const p of r.parents)await load(p,key,next);}await this.files(r,true);this.w.remember(r,id);seen.add(id);};
+    const load=async(id,key,visiting=new Set(),allowSkip=false)=>{
+      if(seen.has(id))return;
+      this.controller?.signal.throwIfAborted();
+      if(visiting.has(id)||visiting.size>2000)throw Error('稿件版本链异常');
+      const r=await this.commit(id,{allowMissing:visiting.size>0});
+      if(!r)return;
+      if(r.key!==key)throw Error('稿件版本链归属不匹配');
+      const skipFiles=allowSkip||!!r.value?.deleted;
+      const next=new Set(visiting);next.add(id);
+      if(r.kind!=='task'){
+        for(const p of r.parents)await load(p,key,next,skipFiles);
+      }
+      await this.files(r,true,{allowSkip:skipFiles});
+      this.w.remember(r,id);
+      seen.add(id);
+    };
     let doneEntities=0;
     for(const [key,heads] of remoteEntries){
       if(heads.length&&this.w.isPurged((await this.commit(heads[0])).projectId)){doneEntities++;continue;}

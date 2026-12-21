@@ -478,6 +478,53 @@ test('writing sync skips legacy non-head task streaming revisions so sync stays 
  }finally{await remote.close();f.close();}
 });
 
+test('writing sync resumes truncated object downloads via HTTP 206 Range and deduplicates across projects',async()=>{
+ const remote=await dav(),a=fixture(),b=fixture();
+ const transportA={config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),publish:()=>{},controller:new AbortController(),request:(u,o)=>fetch(u,o)};
+ const sa=new WritingSync(a.w,transportA);
+ let objectGets=0;
+ const transportB={
+  config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),
+  publish:()=>{},
+  controller:new AbortController(),
+  request:async(u,o={})=>{
+   const res=await fetch(u,o);
+   if((o.method||'GET')==='GET'&&u.includes('/objects/')&&res.ok){
+    objectGets++;
+    const full=Buffer.from(await res.arrayBuffer());
+    // First GET simulates mid-stream truncation at 40%
+    if(objectGets===1){
+     const cut=Math.max(1,Math.floor(full.length*0.4));
+     return new Response(full.subarray(0,cut),{status:200,headers:{'content-length':String(full.length)}});
+    }
+    const range=String(o.headers?.Range||'');
+    const m=range.match(/^bytes=(\d+)-$/);
+    if(m){
+     const start=Number(m[1]);
+     return new Response(full.subarray(start),{status:206,headers:{'content-range':`bytes ${start}-${full.length-1}/${full.length}`}});
+    }
+    return new Response(full,{status:200,headers:{'content-length':String(full.length)}});
+   }
+   return res;
+  }
+ };
+ const sb=new WritingSync(b.w,transportB);
+ try{
+  const p1=a.w.create({title:'Project One'}).projectId;
+  const p2=a.w.create({title:'Project Two'}).projectId;
+  const asset1=makeAsset(a.w,p1);
+  // Same binary asset in second project
+  const bytes=fs.readFileSync(a.w.file(p1,asset1.value.file));
+  a.w.addAsset(p2,{bytes,ext:'png',name:'same.png',type:'main'});
+  await sa.sync();
+  await sb.sync();
+  assert.ok(fs.existsSync(b.w.file(p1,asset1.value.file)));
+  assert.ok(fs.existsSync(b.w.file(p2,asset1.value.file)));
+  // Object was resumed on attempt 2 and deduplicated for p2 (only 2 GETs total for the shared object, not 3+!)
+  assert.equal(objectGets,2);
+ }finally{await remote.close();a.close();b.close();}
+});
+
 test('no-ETag WebDAV synchronizes originals, independent chapters and recoverable same-paragraph conflicts without mixing projects',async()=>{const remote=await dav(),a=fixture(),b=fixture();const transport=()=>({config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),request:(...args)=>fetch(...args),publish:()=>{},controller:new AbortController()});const sa=new WritingSync(a.w,transport()),sb=new WritingSync(b.w,transport());try{const p=a.w.create({title:'A manuscript'}).projectId,second=a.w.create({title:'B manuscript'}).projectId,asset=makeAsset(a.w,p);await sa.sync();await sb.sync();assert.equal(b.w.require(p).value.title,'A manuscript');assert.ok(fs.existsSync(b.w.file(p,asset.value.file)));const intro=a.w.require(p,'section:intro'),methods=b.w.require(p,'section:methods');a.w.save(p,intro.id,{paragraphs:[{id:intro.value.paragraphs[0].id,text:'Device A introduction'}]});b.w.save(p,methods.id,{paragraphs:[{id:methods.value.paragraphs[0].id,text:'Device B methods'}]});await sa.sync();await sb.sync();await sa.sync();assert.equal(a.w.require(p,methods.id).value.paragraphs[0].text,'Device B methods');assert.equal(b.w.require(p,intro.id).value.paragraphs[0].text,'Device A introduction');a.w.save(p,intro.id,{notes:'A concurrent thought'});b.w.save(p,intro.id,{notes:'B concurrent thought'});await sa.sync();const result=await sb.sync();assert.ok(result.conflicts>=1);assert.equal(b.w.require(p,intro.id).heads.length,2);assert.equal(b.w.require(p,intro.id).value.notes,'B concurrent thought');assert.throws(()=>b.w.save(p,intro.id,{notes:'overwrite'}),/同步冲突/);const remoteHead=b.w.require(p,intro.id).heads.find(h=>b.w.record(h).value.notes==='A concurrent thought');b.w.restore(p,intro.id,remoteHead);await sb.sync();await sa.sync();assert.equal(a.w.require(p,intro.id).heads.length,1);assert.equal(a.w.require(p,intro.id).value.notes,'A concurrent thought');assert.equal(a.w.require(second).value.title,'B manuscript');const files=[...remote.files.keys()];assert.ok(files.every(k=>k.includes('/manuscripts/v1/')));assert.ok(files.some(k=>k.endsWith('/objects/'+asset.value.file)));}finally{await remote.close();a.close();b.close();}});
 
 
