@@ -53,7 +53,9 @@ const { OriginalReader } = require("./original-reader.cjs");
 const { WritingService } = require('./writing-service.cjs');
 const {
   DEFAULT_REPO,
+  DEFAULT_MIRRORS,
   checkForUpdates,
+  getPartialDownloadInfo,
   downloadAndStageUpdate,
   launchApplyScript,
 } = require("./updater.cjs");
@@ -87,6 +89,10 @@ let updateRuntime = {
   percent: 0,
   receivedBytes: 0,
   totalBytes: 0,
+  partialBytes: 0,
+  source: "",
+  speedBps: 0,
+  resumed: false,
   staged: null,
   error: "",
   lastCheckedAt: 0,
@@ -1448,32 +1454,18 @@ async function start() {
           : `https://github.com/${DEFAULT_REPO}/releases`;
       return shell.openExternal(target);
     },
-    updaterState: () => {
-      const pref = { autoCheck: true, autoDownload: false, ...(store.prefs().updater || {}) };
-      return {
-        ...updateRuntime,
-        currentVersion: app.getVersion(),
-        isPackaged: app.isPackaged,
-        autoCheck: pref.autoCheck !== false,
-        autoDownload: !!pref.autoDownload,
-        stagedReady: !!(updateRuntime.staged && updateRuntime.status === "ready"),
-      };
-    },
+    updaterState: () => buildUpdaterSnapshot(),
     saveUpdaterSettings: (cfg = {}) => {
       const next = {
         autoCheck: cfg.autoCheck !== false,
         autoDownload: !!cfg.autoDownload,
+        useMirror: cfg.useMirror !== false,
+        customMirror: String(cfg.customMirror || "").trim(),
       };
       store.pref("updater", next);
       emit({
         type: "updateStatus",
-        state: {
-          ...updateRuntime,
-          currentVersion: app.getVersion(),
-          isPackaged: app.isPackaged,
-          ...next,
-          stagedReady: !!(updateRuntime.staged && updateRuntime.status === "ready"),
-        },
+        state: buildUpdaterSnapshot(),
       });
       return next;
     },
@@ -1489,10 +1481,14 @@ async function start() {
         updateAbort = null;
       }
       if (["downloading", "verifying", "extracting"].includes(updateRuntime.status)) {
+        const part = getPartialDownloadInfo(updateRuntime).partialBytes;
+        const total = updateRuntime.totalBytes || updateRuntime.assetSize || 0;
         setUpdateRuntime({
           status: updateRuntime.hasUpdate ? "available" : "idle",
-          percent: 0,
-          receivedBytes: 0,
+          percent: total > 0 && part > 0 ? Math.min(99, Math.round((part / total) * 100)) : 0,
+          receivedBytes: part,
+          partialBytes: part,
+          speedBps: 0,
           error: "",
         });
       }
@@ -1609,28 +1605,50 @@ async function start() {
   }
 }
 
+function getUpdaterPrefs() {
+  const saved = store?.prefs?.().updater || {};
+  return {
+    autoCheck: saved.autoCheck !== false,
+    autoDownload: !!saved.autoDownload,
+    useMirror: saved.useMirror !== false,
+    customMirror: String(saved.customMirror || "").trim(),
+  };
+}
+
+function buildUpdaterSnapshot() {
+  const pref = getUpdaterPrefs();
+  const partialBytes =
+    updateRuntime.hasUpdate && updateRuntime.status !== "ready"
+      ? getPartialDownloadInfo(updateRuntime).partialBytes
+      : 0;
+  return {
+    ...updateRuntime,
+    currentVersion: app.getVersion(),
+    isPackaged: app.isPackaged,
+    autoCheck: pref.autoCheck,
+    autoDownload: pref.autoDownload,
+    useMirror: pref.useMirror,
+    customMirror: pref.customMirror,
+    partialBytes,
+    stagedReady: !!(updateRuntime.staged && updateRuntime.status === "ready"),
+  };
+}
+
 function setUpdateRuntime(patch) {
   updateRuntime = {
     ...updateRuntime,
     ...patch,
     currentVersion: app.getVersion(),
   };
-  const pref = { autoCheck: true, autoDownload: false, ...(store?.prefs?.().updater || {}) };
   emit({
     type: "updateStatus",
-    state: {
-      ...updateRuntime,
-      isPackaged: app.isPackaged,
-      autoCheck: pref.autoCheck !== false,
-      autoDownload: !!pref.autoDownload,
-      stagedReady: !!(updateRuntime.staged && updateRuntime.status === "ready"),
-    },
+    state: buildUpdaterSnapshot(),
   });
 }
 
 async function runUpdateCheck({ silent = false } = {}) {
   if (["checking", "downloading", "verifying", "extracting"].includes(updateRuntime.status)) {
-    return updateRuntime;
+    return buildUpdaterSnapshot();
   }
   setUpdateRuntime({ status: "checking", error: "" });
   try {
@@ -1644,17 +1662,19 @@ async function runUpdateCheck({ silent = false } = {}) {
         ? "ready"
         : "available"
       : "up-to-date";
+    const partialBytes = info.hasUpdate ? getPartialDownloadInfo(info).partialBytes : 0;
     setUpdateRuntime({
       ...info,
       status: nextStatus,
+      partialBytes,
       error: "",
       lastCheckedAt: Date.now(),
     });
-    const pref = { autoCheck: true, autoDownload: false, ...(store.prefs().updater || {}) };
+    const pref = getUpdaterPrefs();
     if (info.hasUpdate && info.downloadUrl && pref.autoDownload && app.isPackaged && nextStatus === "available") {
       runUpdateDownload({ autoApply: false }).catch(() => {});
     }
-    return updateRuntime;
+    return buildUpdaterSnapshot();
   } catch (e) {
     const msg = e?.message || "无法连接 GitHub 检查更新";
     setUpdateRuntime({
@@ -1663,13 +1683,13 @@ async function runUpdateCheck({ silent = false } = {}) {
       lastCheckedAt: Date.now(),
     });
     if (!silent) throw Error(msg);
-    return updateRuntime;
+    return buildUpdaterSnapshot();
   }
 }
 
 async function runUpdateDownload({ autoApply = false } = {}) {
   if (["downloading", "verifying", "extracting"].includes(updateRuntime.status)) {
-    return updateRuntime;
+    return buildUpdaterSnapshot();
   }
   if (!updateRuntime.hasUpdate || !updateRuntime.downloadUrl) {
     const info = await runUpdateCheck({ silent: false });
@@ -1678,13 +1698,28 @@ async function runUpdateDownload({ autoApply = false } = {}) {
   }
   if (updateRuntime.staged && updateRuntime.staged.latestVersion === updateRuntime.latestVersion && fs.existsSync(updateRuntime.staged.payloadDir)) {
     setUpdateRuntime({ status: "ready", percent: 100, error: "" });
-    return updateRuntime;
+    return buildUpdaterSnapshot();
   }
+  const pref = getUpdaterPrefs();
+  const initialPart = getPartialDownloadInfo(updateRuntime).partialBytes;
+  const totalEst = updateRuntime.assetSize || 0;
   const controller = new AbortController();
   updateAbort = controller;
-  setUpdateRuntime({ status: "downloading", percent: 0, receivedBytes: 0, totalBytes: updateRuntime.assetSize || 0, error: "" });
+  setUpdateRuntime({
+    status: "downloading",
+    percent: totalEst > 0 && initialPart > 0 ? Math.min(99, Math.round((initialPart / totalEst) * 100)) : 0,
+    receivedBytes: initialPart,
+    partialBytes: initialPart,
+    totalBytes: totalEst,
+    resumed: initialPart > 0,
+    speedBps: 0,
+    error: "",
+  });
   try {
     const staged = await downloadAndStageUpdate(updateRuntime, {
+      useMirror: pref.useMirror,
+      customMirror: pref.customMirror,
+      mirrors: DEFAULT_MIRRORS,
       fetchImpl: (u, opts) => net.fetch(u, opts),
       signal: controller.signal,
       onProgress: (p) => {
@@ -1692,13 +1727,19 @@ async function runUpdateDownload({ autoApply = false } = {}) {
           status: p.stage,
           percent: p.percent || 0,
           receivedBytes: p.receivedBytes || 0,
+          partialBytes: p.receivedBytes || 0,
           totalBytes: p.totalBytes || updateRuntime.assetSize || 0,
+          source: p.source || updateRuntime.source || "",
+          speedBps: p.speedBps || 0,
+          resumed: !!p.resumed,
         });
       },
     });
     setUpdateRuntime({
       status: "ready",
       percent: 100,
+      speedBps: 0,
+      source: staged.source || updateRuntime.source || "",
       staged,
       error: "",
     });
@@ -1713,13 +1754,28 @@ async function runUpdateDownload({ autoApply = false } = {}) {
       });
       setTimeout(() => app.quit(), 250);
     }
-    return updateRuntime;
+    return buildUpdaterSnapshot();
   } catch (e) {
     if (e?.name === "AbortError") {
-      setUpdateRuntime({ status: "available", percent: 0, receivedBytes: 0, error: "" });
-      throw e;
+      const part = getPartialDownloadInfo(updateRuntime).partialBytes;
+      const total = updateRuntime.totalBytes || updateRuntime.assetSize || 0;
+      setUpdateRuntime({
+        status: "available",
+        percent: total > 0 && part > 0 ? Math.min(99, Math.round((part / total) * 100)) : 0,
+        receivedBytes: part,
+        partialBytes: part,
+        speedBps: 0,
+        error: "",
+      });
+      return { ...buildUpdaterSnapshot(), paused: true };
     }
-    setUpdateRuntime({ status: "error", error: e?.message || "下载更新失败" });
+    const part = getPartialDownloadInfo(updateRuntime).partialBytes;
+    setUpdateRuntime({
+      status: "error",
+      partialBytes: part,
+      speedBps: 0,
+      error: e?.message || "下载更新失败",
+    });
     throw Error(e?.message || "下载更新失败");
   } finally {
     if (updateAbort === controller) updateAbort = null;

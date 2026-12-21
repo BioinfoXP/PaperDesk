@@ -4007,19 +4007,33 @@ function SettingsModal({ boot, initialTab = "ai", onClose, onOpenDuplicates, exe
 
 function UpdaterPanel({ boot, execute, notify }) {
   const [st, setSt] = useState(null);
+  const [mirrorInput, setMirrorInput] = useState("");
   useEffect(() => {
-    api.updaterState?.().then((u) => u && setSt(u)).catch(() => {});
+    api.updaterState?.().then((u) => {
+      if (u) {
+        setSt(u);
+        setMirrorInput(u.customMirror || "");
+      }
+    }).catch(() => {});
     return api.onEvent((e) => {
       if (e.type === "updateStatus" && e.state) setSt(e.state);
     });
   }, []);
   const busy = ["checking", "downloading", "verifying", "extracting"].includes(st?.status);
   const fmtMb = (b) => (b > 0 ? (b / 1048576).toFixed(1) + " MB" : "");
+  const fmtSpeed = (bps) =>
+    bps >= 1048576
+      ? (bps / 1048576).toFixed(1) + " MB/s"
+      : bps >= 1024
+        ? Math.round(bps / 1024) + " KB/s"
+        : "";
   const togglePref = (patch) =>
     execute(async () => {
       const next = {
         autoCheck: st?.autoCheck !== false,
         autoDownload: !!st?.autoDownload,
+        useMirror: st?.useMirror !== false,
+        customMirror: mirrorInput.trim(),
         ...patch,
       };
       await api.saveUpdaterSettings(next);
@@ -4033,7 +4047,7 @@ function UpdaterPanel({ boot, execute, notify }) {
         <div>
           <strong>GitHub 版本更新与无损升级</strong>
           <small>
-            当前版本 v{st?.currentVersion || boot?.version || "0.8.0"}
+            当前版本 v{st?.currentVersion || boot?.version || "0.8.2"}
             {st?.status === "up-to-date" && " · 已是最新版本"}
             {st?.hasUpdate && ` · 发现新版本 v${st.latestVersion}`}
           </small>
@@ -4069,7 +4083,14 @@ function UpdaterPanel({ boot, execute, notify }) {
         <div className="updater-banner">
           <div className="updater-banner-info">
             <strong>{st.releaseName || `PaperDesk v${st.latestVersion}`}</strong>
-            {st.assetSize > 0 && <small>便携更新包：{fmtMb(st.assetSize)}</small>}
+            {st.assetSize > 0 && (
+              <small>
+                便携更新包：{fmtMb(st.assetSize)}
+                {st.partialBytes > 0 && st.status !== "ready" && !busy
+                  ? ` · 已缓存断点 ${fmtMb(st.partialBytes)}，可续传`
+                  : ""}
+              </small>
+            )}
             {st.notes && <pre className="updater-notes">{st.notes.slice(0, 600)}</pre>}
           </div>
           {["downloading", "verifying", "extracting"].includes(st.status) ? (
@@ -4080,7 +4101,7 @@ function UpdaterPanel({ boot, execute, notify }) {
               <div className="updater-progress-meta">
                 <span>
                   {st.status === "downloading"
-                    ? `正在下载 ${st.percent || 0}%${st.totalBytes ? `（${fmtMb(st.receivedBytes)} / ${fmtMb(st.totalBytes)}）` : ""}`
+                    ? `${st.resumed ? "断点续传中" : "正在下载"} ${st.percent || 0}%${st.totalBytes ? `（${fmtMb(st.receivedBytes)} / ${fmtMb(st.totalBytes)}）` : ""}${st.speedBps ? ` · ${fmtSpeed(st.speedBps)}` : ""}${st.source ? ` · ${st.source}` : ""}`
                     : st.status === "verifying"
                       ? "正在验证 SHA-256 校验和…"
                       : "正在解压准备替换程序文件…"}
@@ -4088,9 +4109,14 @@ function UpdaterPanel({ boot, execute, notify }) {
                 <button
                   type="button"
                   className="secondary small"
-                  onClick={() => execute(() => api.cancelUpdateDownload())}
+                  onClick={() =>
+                    execute(async () => {
+                      await api.cancelUpdateDownload();
+                      notify("已暂停下载，已下载部分已保留支持断点续传");
+                    })
+                  }
                 >
-                  取消
+                  暂停（保留断点）
                 </button>
               </div>
             </div>
@@ -4124,11 +4150,14 @@ function UpdaterPanel({ boot, execute, notify }) {
                   className="primary small"
                   onClick={() =>
                     execute(async () => {
-                      await api.downloadUpdate({ autoApply: true });
+                      const res = await api.downloadUpdate({ autoApply: true });
+                      if (res?.paused) notify("下载已暂停，进度已保留");
                     })
                   }
                 >
-                  一键自动下载并升级
+                  {st.partialBytes > 0
+                    ? `继续断点续传并升级（已下 ${fmtMb(st.partialBytes)}）`
+                    : "一键自动下载并升级"}
                 </button>
               )}
               <button
@@ -4160,9 +4189,35 @@ function UpdaterPanel({ boot, execute, notify }) {
           />
           发现新版本时自动在后台下载，就绪后提示重启升级
         </label>
+        <label className="inline-check">
+          <input
+            type="checkbox"
+            checked={st?.useMirror !== false}
+            onChange={(e) => togglePref({ useMirror: e.target.checked })}
+          />
+          启用 GitHub 国内镜像加速（gh-proxy.com / cdn.gh-proxy.com，失败自动回退直连）
+        </label>
+        {st?.useMirror !== false && (
+          <div className="updater-mirror-row">
+            <input
+              type="url"
+              value={mirrorInput}
+              placeholder="可选：自定义镜像前缀，如 https://gh-proxy.com/（留空使用内置优选镜像）"
+              onChange={(e) => setMirrorInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="secondary small"
+              disabled={busy}
+              onClick={() => togglePref({ customMirror: mirrorInput.trim() })}
+            >
+              保存镜像
+            </button>
+          </div>
+        )}
       </div>
       <p className="field-hint" style={{ marginTop: 6, marginBottom: 0 }}>
-        安全保障：自动升级仅更新程序文件并自动校验 SHA-256，绝不触碰本机 data/ 目录中的文献、笔记、PDF 荧光笔标注与加密凭据。
+        安全保障：支持 HTTP Range 断点续传与 SHA-256 校验；升级仅更新程序文件，绝不触碰本机 data/ 目录中的文献、笔记与凭据（升级日志：data/runtime/update.log）。
       </p>
     </section>
   );

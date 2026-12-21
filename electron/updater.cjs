@@ -5,6 +5,11 @@ const { createHash } = require("node:crypto");
 const { execFile, spawn } = require("node:child_process");
 
 const DEFAULT_REPO = "BioinfoXP/PaperDesk";
+const DEFAULT_MIRRORS = [
+  "https://gh-proxy.com/",
+  "https://cdn.gh-proxy.com/",
+  "",
+];
 
 function parseVersion(raw) {
   const clean = String(raw || "")
@@ -35,6 +40,42 @@ function compareVersions(a, b) {
   if (va.pre && !vb.pre) return -1;
   if (va.pre !== vb.pre) return va.pre > vb.pre ? 1 : -1;
   return 0;
+}
+
+function normalizeMirrorPrefix(prefix) {
+  const s = String(prefix || "").trim();
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) return "";
+  return s.endsWith("/") ? s : s + "/";
+}
+
+function buildMirrorUrls(rawUrl, { useMirror = true, customMirror = "", mirrors = DEFAULT_MIRRORS } = {}) {
+  const url = String(rawUrl || "").trim();
+  if (!url) return [];
+  const list = [];
+  const push = (prefix) => {
+    const norm = normalizeMirrorPrefix(prefix);
+    const full = norm ? norm + url : url;
+    if (!list.some((x) => x.url === full)) {
+      let label = "GitHub 直连";
+      if (norm) {
+        try {
+          label = `镜像 ${new URL(norm).hostname}`;
+        } catch {
+          label = "GitHub 镜像";
+        }
+      }
+      list.push({ url: full, prefix: norm, label });
+    }
+  };
+  if (useMirror) {
+    const custom = normalizeMirrorPrefix(customMirror);
+    if (custom) push(custom);
+    for (const m of mirrors) push(m);
+  } else {
+    push("");
+  }
+  return list;
 }
 
 function selectReleaseAsset(assets = []) {
@@ -77,6 +118,27 @@ function parseSha256Text(text, targetName = "") {
     }
   }
   return "";
+}
+
+function parseContentRange(header) {
+  // Format: "bytes 100-999/1000" or "bytes 100-999/*"
+  const m = String(header || "").match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+  if (!m) return null;
+  return {
+    start: Number(m[1]),
+    end: Number(m[2]),
+    total: m[3] === "*" ? 0 : Number(m[3]),
+  };
+}
+
+async function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const h = createHash("sha256");
+    const rs = fs.createReadStream(filePath);
+    rs.on("data", (c) => h.update(c));
+    rs.on("end", () => resolve(h.digest("hex").toLowerCase()));
+    rs.on("error", reject);
+  });
 }
 
 async function checkForUpdates({
@@ -150,6 +212,7 @@ function stripAccidentalDataDir(payloadDir) {
 
 function extractZipWindows(zipPath, destDir) {
   return new Promise((resolve, reject) => {
+    fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(destDir, { recursive: true });
     const ps = `
       $ErrorActionPreference = 'Stop'
@@ -164,7 +227,7 @@ function extractZipWindows(zipPath, destDir) {
         env: { ...process.env, PD_ZIP: zipPath, PD_DST: destDir },
         maxBuffer: 10 * 1024 * 1024,
       },
-      (err, stdout, stderr) => {
+      (err, _stdout, stderr) => {
         if (err) {
           reject(new Error("解压更新包失败：" + (stderr || err.message)));
         } else {
@@ -175,10 +238,48 @@ function extractZipWindows(zipPath, destDir) {
   });
 }
 
+async function fetchSha256WithMirrors(sha256Url, assetName, currentVersion, { useMirror, customMirror, mirrors, fetchImpl, signal }) {
+  if (!sha256Url) return "";
+  const candidates = buildMirrorUrls(sha256Url, { useMirror, customMirror, mirrors });
+  for (const cand of candidates) {
+    try {
+      const resp = await fetchImpl(cand.url, {
+        headers: { "User-Agent": `PaperDesk/${currentVersion || "0.8.0"}` },
+        redirect: "follow",
+        signal,
+      });
+      if (resp.ok) {
+        const parsed = parseSha256Text(await resp.text(), assetName);
+        if (parsed) return parsed;
+      }
+    } catch (e) {
+      if (signal?.aborted || e?.name === "AbortError") throw e;
+    }
+  }
+  return "";
+}
+
+function getPartialDownloadInfo(releaseInfo, stagingBaseDir = path.join(os.tmpdir(), "PaperDesk-Update")) {
+  if (!releaseInfo?.latestVersion) return { partialBytes: 0, partPath: "" };
+  const verKey = `v${String(releaseInfo.latestVersion).replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+  const stageDir = path.join(stagingBaseDir, verKey);
+  const assetName = releaseInfo.assetName || "PaperDesk-update.zip";
+  const partPath = path.join(stageDir, assetName + ".part");
+  const zipPath = path.join(stageDir, assetName);
+  try {
+    if (fs.existsSync(zipPath)) return { partialBytes: fs.statSync(zipPath).size, partPath: zipPath, completed: true };
+    if (fs.existsSync(partPath)) return { partialBytes: fs.statSync(partPath).size, partPath, completed: false };
+  } catch {}
+  return { partialBytes: 0, partPath, completed: false };
+}
+
 async function downloadAndStageUpdate(
   releaseInfo,
   {
     stagingBaseDir = path.join(os.tmpdir(), "PaperDesk-Update"),
+    useMirror = true,
+    customMirror = "",
+    mirrors = DEFAULT_MIRRORS,
     fetchImpl = globalThis.fetch,
     extractImpl = extractZipWindows,
     onProgress = () => {},
@@ -188,91 +289,185 @@ async function downloadAndStageUpdate(
   if (!releaseInfo?.downloadUrl) {
     throw new Error("该版本未提供 Windows 免安装便携压缩包，请点击手动前往 GitHub 下载");
   }
-  const stageDir = path.join(
-    stagingBaseDir,
-    `v${String(releaseInfo.latestVersion || "next").replace(/[^a-zA-Z0-9._-]/g, "_")}-${Date.now()}`,
-  );
+  // Deterministic version folder enables true HTTP Range resume across retries, pauses & restarts!
+  const verKey = `v${String(releaseInfo.latestVersion || "next").replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+  const stageDir = path.join(stagingBaseDir, verKey);
   fs.mkdirSync(stageDir, { recursive: true });
-  const zipPath = path.join(stageDir, releaseInfo.assetName || "PaperDesk-update.zip");
+  const assetName = releaseInfo.assetName || "PaperDesk-update.zip";
+  const zipPath = path.join(stageDir, assetName);
+  const partPath = path.join(stageDir, assetName + ".part");
   const extractDir = path.join(stageDir, "extracted");
 
-  onProgress({
-    stage: "downloading",
-    percent: 0,
-    receivedBytes: 0,
-    totalBytes: releaseInfo.assetSize || 0,
-  });
+  const expectedSize = Number(releaseInfo.assetSize || 0);
+  const alreadyFullZip =
+    fs.existsSync(zipPath) &&
+    expectedSize > 0 &&
+    fs.statSync(zipPath).size === expectedSize;
 
-  const resp = await fetchImpl(releaseInfo.downloadUrl, {
-    headers: { "User-Agent": `PaperDesk/${releaseInfo.currentVersion || "0.8.0"}` },
-    redirect: "follow",
-    signal,
-  });
-  if (!resp.ok || !resp.body) {
-    throw new Error(`下载更新包失败（HTTP ${resp.status}）`);
-  }
+  let totalBytes = expectedSize;
+  let receivedBytes = alreadyFullZip ? expectedSize : fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
+  let activeSource = "";
 
-  const totalBytes = Number(resp.headers.get("content-length") || releaseInfo.assetSize || 0);
-  const hash = createHash("sha256");
-  const ws = fs.createWriteStream(zipPath);
-  const reader = resp.body.getReader();
-  let receivedBytes = 0;
-  let lastEmit = 0;
+  if (!alreadyFullZip) {
+    // If stale .part is larger than expected file size, reset it
+    if (expectedSize > 0 && receivedBytes > expectedSize) {
+      fs.rmSync(partPath, { force: true });
+      receivedBytes = 0;
+    }
 
-  try {
-    while (true) {
-      if (signal?.aborted) throw Object.assign(new Error("已取消更新下载"), { name: "AbortError" });
-      const { done, value } = await reader.read();
-      if (done) break;
-      const chunk = Buffer.from(value);
-      hash.update(chunk);
-      if (!ws.write(chunk)) {
-        await new Promise((res) => ws.once("drain", res));
-      }
-      receivedBytes += chunk.length;
-      const now = Date.now();
-      if (now - lastEmit > 180 || (totalBytes > 0 && receivedBytes >= totalBytes)) {
-        lastEmit = now;
+    const candidates = buildMirrorUrls(releaseInfo.downloadUrl, { useMirror, customMirror, mirrors });
+    let downloaded = false;
+    let lastError = null;
+
+    for (const cand of candidates) {
+      activeSource = cand.label;
+      // Up to 2 automatic mid-stream resume retries per mirror before failing over to next mirror!
+      for (let retry = 0; retry < 2; retry++) {
+        if (signal?.aborted) {
+          throw Object.assign(new Error("已暂停更新下载，已下载部分已保留支持断点续传"), { name: "AbortError" });
+        }
+        receivedBytes = fs.existsSync(partPath) ? fs.statSync(partPath).size : 0;
+        if (expectedSize > 0 && receivedBytes === expectedSize) {
+          downloaded = true;
+          break;
+        }
+
+        const headers = { "User-Agent": `PaperDesk/${releaseInfo.currentVersion || "0.8.0"}` };
+        if (receivedBytes > 0) {
+          headers.Range = `bytes=${receivedBytes}-`;
+        }
+
         onProgress({
           stage: "downloading",
+          source: cand.label,
+          resumed: receivedBytes > 0,
           receivedBytes,
-          totalBytes,
+          totalBytes: totalBytes || expectedSize,
           percent: totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 0,
+          speedBps: 0,
         });
+
+        let ws = null;
+        try {
+          const resp = await fetchImpl(cand.url, { headers, redirect: "follow", signal });
+          if (resp.status === 416 && expectedSize > 0 && receivedBytes >= expectedSize) {
+            await resp.body?.cancel?.().catch(() => {});
+            downloaded = true;
+            break;
+          }
+          if (!resp.ok || !resp.body) {
+            await resp.body?.cancel?.().catch(() => {});
+            throw new Error(`HTTP ${resp.status}`);
+          }
+
+          let appendMode = false;
+          if (resp.status === 206) {
+            const cr = parseContentRange(resp.headers.get("content-range"));
+            if (cr && cr.start === receivedBytes) {
+              appendMode = true;
+              if (cr.total > 0) totalBytes = cr.total;
+            } else {
+              // Range mismatch — restart cleanly
+              receivedBytes = 0;
+              appendMode = false;
+            }
+          } else {
+            // Server returned full 200 OK instead of 206 — restart from byte 0
+            receivedBytes = 0;
+            appendMode = false;
+            const cl = Number(resp.headers.get("content-length") || 0);
+            if (cl > 0) totalBytes = cl;
+          }
+
+          ws = fs.createWriteStream(partPath, { flags: appendMode ? "a" : "w" });
+          const reader = resp.body.getReader();
+          let lastEmit = Date.now();
+          let bytesSinceEmit = 0;
+
+          while (true) {
+            if (signal?.aborted) {
+              try { await reader.cancel(); } catch {}
+              throw Object.assign(new Error("已暂停更新下载，已下载部分已保留支持断点续传"), { name: "AbortError" });
+            }
+            const { done, value } = await reader.read();
+            if (done) break;
+            const chunk = Buffer.from(value);
+            if (!ws.write(chunk)) {
+              await new Promise((res) => ws.once("drain", res));
+            }
+            receivedBytes += chunk.length;
+            bytesSinceEmit += chunk.length;
+            const now = Date.now();
+            if (now - lastEmit >= 220 || (totalBytes > 0 && receivedBytes >= totalBytes)) {
+              const dt = Math.max(0.05, (now - lastEmit) / 1000);
+              const speedBps = Math.round(bytesSinceEmit / dt);
+              lastEmit = now;
+              bytesSinceEmit = 0;
+              onProgress({
+                stage: "downloading",
+                source: cand.label,
+                resumed: appendMode,
+                receivedBytes,
+                totalBytes,
+                percent: totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 0,
+                speedBps,
+              });
+            }
+          }
+          await new Promise((res, rej) => {
+            ws.end(() => res());
+            ws.on("error", rej);
+          });
+          ws = null;
+
+          // Verify we got the complete expected byte count before finalizing
+          const finalSize = fs.statSync(partPath).size;
+          if (totalBytes > 0 && finalSize < totalBytes) {
+            throw new Error(`下载意外中断（已收 ${finalSize}/${totalBytes} 字节），准备断点续传`);
+          }
+          downloaded = true;
+          break;
+        } catch (e) {
+          if (ws) {
+            // Flush whatever was already written so resume picks up cleanly!
+            await new Promise((res) => ws.end(() => res())).catch(() => {});
+          }
+          if (signal?.aborted || e?.name === "AbortError") {
+            throw Object.assign(new Error("已暂停更新下载，已下载部分已保留支持断点续传"), { name: "AbortError" });
+          }
+          lastError = new Error(`${cand.label} 失败：${e.message || e}`);
+        }
       }
+      if (downloaded) break;
     }
-    await new Promise((res, rej) => {
-      ws.end(() => res());
-      ws.on("error", rej);
-    });
-  } catch (e) {
-    try { ws.destroy(); } catch {}
-    try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
-    throw e;
+
+    if (!downloaded) {
+      throw new Error(`下载更新包失败（已保留断点，可重试续传）：${lastError?.message || "网络异常"}`);
+    }
+    fs.renameSync(partPath, zipPath);
   }
 
-  const actualSha = hash.digest("hex").toLowerCase();
+  onProgress({ stage: "verifying", source: activeSource, percent: 100, receivedBytes: totalBytes || receivedBytes, totalBytes: totalBytes || receivedBytes });
+  const actualSha = await computeFileSha256(zipPath);
   if (releaseInfo.sha256Url) {
-    onProgress({ stage: "verifying", percent: 100, receivedBytes, totalBytes });
-    const shaResp = await fetchImpl(releaseInfo.sha256Url, {
-      headers: { "User-Agent": `PaperDesk/${releaseInfo.currentVersion || "0.8.0"}` },
-      redirect: "follow",
-      signal,
-    });
-    if (shaResp.ok) {
-      const expected = parseSha256Text(await shaResp.text(), releaseInfo.assetName);
-      if (expected && expected !== actualSha) {
-        try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
-        throw new Error("更新包 SHA-256 校验未通过，已中止升级以保护安全");
-      }
+    const expected = await fetchSha256WithMirrors(
+      releaseInfo.sha256Url,
+      assetName,
+      releaseInfo.currentVersion,
+      { useMirror, customMirror, mirrors, fetchImpl, signal },
+    );
+    if (expected && expected !== actualSha) {
+      // Remove corrupted zip so next attempt downloads cleanly
+      try { fs.rmSync(zipPath, { force: true }); } catch {}
+      throw new Error("更新包 SHA-256 校验未通过，已清除损坏文件，请重新下载");
     }
   }
 
-  onProgress({ stage: "extracting", percent: 100, receivedBytes, totalBytes });
+  onProgress({ stage: "extracting", source: activeSource, percent: 100, receivedBytes: totalBytes || receivedBytes, totalBytes: totalBytes || receivedBytes });
   await extractImpl(zipPath, extractDir);
   const payloadDir = locateExtractedAppRoot(extractDir);
   if (!payloadDir) {
-    try { fs.rmSync(stageDir, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
     throw new Error("更新包结构无效：未找到 PaperDesk.exe");
   }
   // Hard guarantee: strip any accidental data/ directory from update payload!
@@ -284,11 +479,12 @@ async function downloadAndStageUpdate(
     payloadDir,
     sha256: actualSha,
     latestVersion: releaseInfo.latestVersion,
+    source: activeSource,
   };
 }
 
-function buildApplyScript({ pid, appDir, payloadDir, stageDir, logFile }) {
-  const esc = (s) => String(s).replace(/'/g, "''");
+function buildApplyScript({ pid, appDir, payloadDir, stageDir, logFile, vbsPath = "", ps1Path = "" }) {
+  const esc = (s) => String(s || "").replace(/'/g, "''");
   return [
     "$ErrorActionPreference = 'Stop'",
     `$targetPid = ${Number(pid) || 0}`,
@@ -296,50 +492,79 @@ function buildApplyScript({ pid, appDir, payloadDir, stageDir, logFile }) {
     `$payloadDir = '${esc(payloadDir)}'`,
     `$stageDir = '${esc(stageDir)}'`,
     `$logFile = '${esc(logFile)}'`,
+    `$vbsPath = '${esc(vbsPath)}'`,
+    `$ps1Path = '${esc(ps1Path)}'`,
     "function Write-Log($msg) {",
     "  try {",
     "    $dir = Split-Path -Parent $logFile",
-    "    if ($dir -and !(Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }",
-    "    Add-Content -Path $logFile -Value (\"[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg\") -Encoding UTF8",
+    "    if ($dir -and !(Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }",
+    "    Add-Content -LiteralPath $logFile -Value (\"[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $msg\") -Encoding UTF8",
     "  } catch {}",
     "}",
-    "Write-Log 'Starting PaperDesk data-preserving upgrade...'",
-    "for ($i = 0; $i -lt 60; $i++) {",
-    "  if ($targetPid -le 0) { break }",
-    "  $p = Get-Process -Id $targetPid -ErrorAction SilentlyContinue",
-    "  if (-not $p) { break }",
-    "  Start-Sleep -Milliseconds 500",
-    "}",
-    "# Wait briefly for any pdf-worker child process inside appDir to release handles",
-    "for ($i = 0; $i -lt 15; $i++) {",
-    "  $workers = Get-Process -Name 'pdf-worker' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($appDir, [System.StringComparison]::OrdinalIgnoreCase) }",
-    "  if (-not $workers) { break }",
-    "  Start-Sleep -Milliseconds 300",
-    "}",
-    "try {",
-    "  # Copy all updated files EXCEPT 'data' — user data/ is NEVER touched, overwritten, or deleted!",
-    "  Get-ChildItem -LiteralPath $payloadDir -Force | ForEach-Object {",
-    "    if ($_.Name -ieq 'data') { return }",
-    "    $dst = Join-Path $appDir $_.Name",
-    "    if ($_.PSIsContainer) {",
-    "      if (Test-Path -LiteralPath $dst) {",
-    "        Remove-Item -LiteralPath $dst -Recurse -Force",
-    "      }",
-    "      Copy-Item -LiteralPath $_.FullName -Destination $dst -Recurse -Force",
-    "    } else {",
-    "      Copy-Item -LiteralPath $_.FullName -Destination $dst -Force",
+    "function Get-AppProcesses {",
+    "  $norm = $appDir.TrimEnd('\\') + '\\'",
+    "  $list = @()",
+    "  foreach ($name in @('PaperDesk', 'pdf-worker')) {",
+    "    $procs = Get-Process -Name $name -ErrorAction SilentlyContinue",
+    "    foreach ($p in $procs) {",
+    "      try {",
+    "        if ($p.Path -and $p.Path.StartsWith($norm, [System.StringComparison]::OrdinalIgnoreCase)) { $list += $p }",
+    "      } catch {}",
     "    }",
     "  }",
-    "  Write-Log 'Upgrade files applied cleanly (data/ untouched).'",
+    "  return $list",
+    "}",
+    "Write-Log 'Starting PaperDesk data-preserving upgrade...'",
+    "# Wait for main PID and ALL PaperDesk/pdf-worker child processes under appDir to exit",
+    "for ($i = 0; $i -lt 40; $i++) {",
+    "  $mainAlive = ($targetPid -gt 0) -and (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)",
+    "  $children = Get-AppProcesses",
+    "  if (-not $mainAlive -and (-not $children -or $children.Count -eq 0)) { break }",
+    "  if ($i -eq 25) {",
+    "    Write-Log 'Forcing lingering child processes inside appDir to release file locks...'",
+    "    foreach ($c in $children) { try { Stop-Process -Id $c.Id -Force -ErrorAction SilentlyContinue } catch {} }",
+    "  }",
+    "  Start-Sleep -Milliseconds 400",
+    "}",
+    "Start-Sleep -Milliseconds 350",
+    "$copied = 0",
+    "try {",
+    "  # Copy all updated files EXCEPT 'data' - user data/ is NEVER touched, overwritten, or deleted!",
+    "  Get-ChildItem -LiteralPath $payloadDir -Force | ForEach-Object {",
+    "    if ($_.Name -ieq 'data') { return }",
+    "    $src = $_.FullName",
+    "    $dst = Join-Path $appDir $_.Name",
+    "    $isDir = $_.PSIsContainer",
+    "    $done = $false",
+    "    for ($attempt = 1; $attempt -le 6; $attempt++) {",
+    "      try {",
+    "        if ($isDir) {",
+    "          if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }",
+    "          Copy-Item -LiteralPath $src -Destination $dst -Recurse -Force",
+    "        } else {",
+    "          Copy-Item -LiteralPath $src -Destination $dst -Force",
+    "        }",
+    "        $done = $true",
+    "        break",
+    "      } catch {",
+    "        if ($attempt -eq 6) { throw }",
+    "        Start-Sleep -Milliseconds (350 * $attempt)",
+    "      }",
+    "    }",
+    "    if ($done) { $copied++ }",
+    "  }",
+    "  Write-Log (\"Upgrade files applied cleanly ($copied items, data/ untouched).\")",
     "} catch {",
     "  Write-Log ('Upgrade error: ' + $_.Exception.Message)",
     "}",
-    "try { if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force } } catch {}",
+    "try { if ($stageDir -and (Test-Path -LiteralPath $stageDir)) { Remove-Item -LiteralPath $stageDir -Recurse -Force } } catch {}",
     "$exe = Join-Path $appDir 'PaperDesk.exe'",
     "if (Test-Path -LiteralPath $exe) {",
     "  Write-Log 'Relaunching PaperDesk.exe'",
     "  Start-Process -FilePath $exe -WorkingDirectory $appDir",
     "}",
+    "try { if ($vbsPath -and (Test-Path -LiteralPath $vbsPath)) { Remove-Item -LiteralPath $vbsPath -Force } } catch {}",
+    "try { if ($ps1Path -and (Test-Path -LiteralPath $ps1Path)) { Remove-Item -LiteralPath $ps1Path -Force } } catch {}",
   ].join("\r\n");
 }
 
@@ -349,6 +574,7 @@ function launchApplyScript({
   payloadDir,
   stageDir,
   dataDir,
+  relaunch = true,
 }) {
   if (!appDir || !fs.existsSync(path.join(appDir, "PaperDesk.exe"))) {
     throw new Error("当前为开发模式或未检测到便携版 PaperDesk.exe，请手动前往 GitHub 下载安装包");
@@ -356,29 +582,52 @@ function launchApplyScript({
   if (!payloadDir || !fs.existsSync(path.join(payloadDir, "PaperDesk.exe"))) {
     throw new Error("暂存更新文件无效，请重新下载更新");
   }
-  const scriptPath = path.join(os.tmpdir(), `paperdesk-apply-update-${Date.now()}.ps1`);
+  const stamp = `${Date.now()}-${Math.floor(Math.random() * 10000)}`;
+  const scriptPath = path.join(os.tmpdir(), `paperdesk-apply-update-${stamp}.ps1`);
+  const vbsPath = path.join(os.tmpdir(), `paperdesk-apply-update-${stamp}.vbs`);
   const logFile = path.join(dataDir || path.join(appDir, "data"), "runtime", "update.log");
-  const script = buildApplyScript({ pid, appDir, payloadDir, stageDir, logFile });
-  // Write UTF-8 with BOM so Windows PowerShell 5.1 reads Chinese paths reliably!
+  let script = buildApplyScript({
+    pid,
+    appDir,
+    payloadDir,
+    stageDir,
+    logFile,
+    vbsPath,
+    ps1Path: scriptPath,
+  });
+  if (!relaunch) {
+    script = script.replace("Start-Process -FilePath $exe -WorkingDirectory $appDir", "Write-Log 'Relaunch skipped (test mode)'");
+  }
+  // UTF-8 with BOM for PowerShell 5.1 Chinese/Unicode paths
   fs.writeFileSync(scriptPath, "\uFEFF" + script, "utf8");
-  const child = spawn(
-    "powershell.exe",
-    ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", scriptPath],
-    { detached: true, stdio: "ignore", windowsHide: true },
-  );
+  // UTF-16LE with BOM for WScript.exe (GUI subsystem: truly detached, zero console flash, survives Electron exit!)
+  const vbs = `CreateObject("WScript.Shell").Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File ""${scriptPath.replace(/"/g, '""')}""", 0, False\r\n`;
+  fs.writeFileSync(vbsPath, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbs, "utf16le")]));
+
+  const child = spawn("wscript.exe", ["//B", "//NoLogo", vbsPath], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+  });
   child.unref();
-  return { scriptPath, logFile };
+  return { scriptPath, vbsPath, logFile };
 }
 
 module.exports = {
   DEFAULT_REPO,
+  DEFAULT_MIRRORS,
   parseVersion,
   compareVersions,
+  normalizeMirrorPrefix,
+  buildMirrorUrls,
   selectReleaseAsset,
   parseSha256Text,
+  parseContentRange,
+  computeFileSha256,
   checkForUpdates,
   locateExtractedAppRoot,
   stripAccidentalDataDir,
+  getPartialDownloadInfo,
   downloadAndStageUpdate,
   buildApplyScript,
   launchApplyScript,

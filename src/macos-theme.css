@@ -2260,6 +2260,19 @@ select:focus {
   margin-top: 12px;
   font-size: 12.5px;
 }
+.updater-mirror-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.updater-mirror-row input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+}
 .updater-error {
   margin: 8px 0 0;
   color: #d70015;
