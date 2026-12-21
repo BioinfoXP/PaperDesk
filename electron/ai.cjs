@@ -409,12 +409,13 @@ class AI {
           stream: true,
           ...deepSeekExtras,
         };
-    const deadlineSignal = AbortSignal.any([
-      signal,
+    const deadlineSignals = [
       AbortSignal.timeout(
         Math.max(1000, Math.min(900000, options.timeoutMs || 240000)),
       ),
-    ]);
+    ];
+    if (signal) deadlineSignals.unshift(signal);
+    const deadlineSignal = AbortSignal.any(deadlineSignals);
     const response = await fetch(
       route.baseURL.replace(/\/$/, "") +
         (responses ? "/responses" : "/chat/completions"),
@@ -429,7 +430,7 @@ class AI {
         redirect: "error",
       },
     ).catch((e) => {
-      if (signal.aborted) throw e;
+      if (signal?.aborted) throw e;
       const error = e.name === "TimeoutError" || deadlineSignal.aborted
         ? streamError("request_timeout", "模型服务在返回 HTTP 响应前超时。", true)
         : streamError("network_error", "这次模型请求在收到服务端响应前断开。", true);

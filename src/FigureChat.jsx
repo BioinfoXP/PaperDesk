@@ -29,7 +29,7 @@ async function attachmentData(file){
 export function FigureChat({target,onClose,onNotesChanged}){
  const key=`paperdesk-chat-draft:${target.id}:${target.figureId}`;
  const [state,setState]=useState({messages:[],running:false,partial:''}),[draft,setDraft]=useState({question:'',attachments:[]}),[error,setError]=useState(''),[notice,setNotice]=useState(''),[uploading,setUploading]=useState(false),[sending,setSending]=useState(false),[undo,setUndo]=useState([]),[clock,setClock]=useState(Date.now());
- const [position,setPosition]=useState({left:Math.max(12,window.innerWidth-610),top:window.innerHeight<800?70:95});
+ const [position,setPosition]=useState({left:Math.max(12,window.innerWidth-610),top:window.innerHeight<650?54:window.innerHeight<800?70:95});
  const alive=useRef(true),panel=useRef(null),body=useRef(null),input=useRef(null),fileInput=useRef(null),current=useRef(draft),timer=useRef(null),pending=useRef(null),saveChain=useRef(Promise.resolve()),loaded=useRef(false),dirty=useRef(false),uploadTask=useRef(null);
  const imageURL=a=>a.url||a.imageURL||`paperdesk://library/${target.id}/${a.name}`;
  const write=next=>{saveChain.current=saveChain.current.catch(()=>{}).then(()=>api.saveChatDraft(target.id,target.figureId,clean(next)));return saveChain.current;};
@@ -72,7 +72,7 @@ export function FigureChat({target,onClose,onNotesChanged}){
   if(!snapshot.question.trim()&&!snapshot.attachments.length)return;
   setSending(true);setError('');setNotice('');pending.current=replyTo?null:{draft:snapshot,accepted:false};
   try{await flush();await api.sendFigureChat(target.id,target.figureId,snapshot.question,snapshot.attachments,replyTo?{replyTo}:{});if(!replyTo)accepted();}
-  catch(e){setError(errorText(e).includes('同步')?'同步进行中，草稿已保留，完成后可重试。':errorText(e));}
+  catch(e){setError(errorText(e));}
   finally{pending.current=null;if(alive.current){setSending(false);await reload().catch(()=>{});}}
  };
  const remove=async(messageId=null)=>{const ids=messageId?[messageId]:state.messages.filter(m=>!m.deleted).map(m=>m.id);if(!ids.length)return;await run(async()=>{const s=await api.editFigureChat(target.id,target.figureId,{action:messageId?'delete':'clear',messageId,ids});setUndo(s.affected||ids);return s;});};

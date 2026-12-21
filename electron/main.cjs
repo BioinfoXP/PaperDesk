@@ -1591,8 +1591,10 @@ async function start() {
     clearTimeout(saveBoundsTimer);
     saveBoundsTimer = setTimeout(() => {
       if (!win || win.isDestroyed() || win.isMaximized() || win.isMinimized() || win.isFullScreen()) return;
-      const b = win.getBounds();
-      store?.pref?.("windowBounds", { width: b.width, height: b.height });
+      try {
+        const b = win.getBounds();
+        store?.pref?.("windowBounds", { width: b.width, height: b.height });
+      } catch {}
     }, 400);
   };
   win.on("resize", persistBounds);
@@ -1600,7 +1602,10 @@ async function start() {
     const items = p.isEditable ? [{role:"undo",label:"撤销"},{role:"redo",label:"重做"},{type:"separator"},{role:"cut",label:"剪切"},{role:"copy",label:"复制"},{role:"paste",label:"粘贴"},{type:"separator"},{role:"selectAll",label:"全选"}] : [{role:"copy",label:"复制",enabled:!!p.selectionText},{role:"selectAll",label:"全选"}];
     Menu.buildFromTemplate(items).popup({window:win});
   });
-  win.on("closed", () => originalReader?.close());
+  win.on("closed", () => {
+    clearTimeout(saveBoundsTimer);
+    originalReader?.close();
+  });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e, url) => {
     if (url !== win.webContents.getURL()) e.preventDefault();

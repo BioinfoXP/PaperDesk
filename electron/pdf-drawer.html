@@ -86,6 +86,7 @@
   <header>
     <h1 id="title">本篇标注 (0)</h1>
     <div class="actions">
+      <button id="refreshBtn" title="在当前 PDF 页面刷出所有荧光笔高亮 (Ctrl+Shift+R)">刷新高亮</button>
       <button id="copyAll" title="复制全部标注">复制全部</button>
       <button id="closeBtn" title="关闭抽屉">×</button>
     </div>
@@ -169,6 +170,7 @@ $("copyAll").onclick = async () => {
     .join("\n\n");
   if (text) await window.pdfDrawer.copy(text);
 };
+$("refreshBtn").onclick = () => window.pdfDrawer.refresh?.();
 $("closeBtn").onclick = () => window.pdfDrawer.close();
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") window.pdfDrawer.close();

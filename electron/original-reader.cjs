@@ -140,7 +140,8 @@ class OriginalReader {
       const [id, popup] = entry;
       const reader = this.windows.get(id);
       const w = Math.max(260, Math.min(460, Math.round(Number(size.width) || 310)));
-      const h = Math.max(46, Math.min(380, Math.round(Number(size.height) || 48)));
+      const maxH = reader && !reader.isDestroyed() ? Math.max(140, Math.min(380, reader.getBounds().height - 64)) : 380;
+      const h = Math.max(46, Math.min(maxH, Math.round(Number(size.height) || 48)));
       const pb = popup.getBounds();
       let x = pb.x,
         y = pb.y;
@@ -230,6 +231,11 @@ class OriginalReader {
       if (typeof text !== "string" || text.length > 500000)
         throw Error("复制内容无效");
       this.clipboard?.writeText(text);
+      return true;
+    });
+    ipcMain.handle("paperdesk:pdf-drawer-refresh", async (event) => {
+      const { id } = resolveDrawer(event);
+      await this.reloadReaderPdf(id);
       return true;
     });
   }
@@ -748,6 +754,7 @@ class OriginalReader {
       "CommandOrControl+H",
       "CommandOrControl+F",
       "CommandOrControl+Shift+A",
+      "CommandOrControl+Shift+R",
     ]) {
       try {
         this.globalShortcut.unregister(acc);
@@ -771,6 +778,7 @@ class OriginalReader {
     reg("CommandOrControl+H", () => actions.onHighlight().catch(() => {}));
     reg("CommandOrControl+F", () => actions.onFind().catch(() => {}));
     reg("CommandOrControl+Shift+A", () => actions.onDrawer().catch(() => {}));
+    if (actions.onRefresh) reg("CommandOrControl+Shift+R", () => actions.onRefresh().catch(() => {}));
   }
 
   async grabSelection(reader) {
@@ -971,6 +979,8 @@ class OriginalReader {
     if (mainWin && !mainWin.isDestroyed()) {
       mainWin.on("move", onOwnerMove);
       mainWin.on("resize", onOwnerMove);
+      mainWin.on("maximize", onOwnerMove);
+      mainWin.on("unmaximize", onOwnerMove);
     }
     dock.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     dock.webContents.on("will-navigate", (e) => e.preventDefault());
@@ -979,6 +989,8 @@ class OriginalReader {
       if (mainWin && !mainWin.isDestroyed()) {
         mainWin.removeListener("move", onOwnerMove);
         mainWin.removeListener("resize", onOwnerMove);
+        mainWin.removeListener("maximize", onOwnerMove);
+        mainWin.removeListener("unmaximize", onOwnerMove);
       }
       this.repositionDocks();
     });
@@ -1222,6 +1234,7 @@ class OriginalReader {
       onHighlight: triggerHighlight,
       onFind: () => this.find(id),
       onDrawer: () => this.toggleDrawer(id),
+      onRefresh: () => this.reloadReaderPdf(id),
     };
     window.on("focus", () => this.bindHotkeys(id, window, hotkeyActions));
     window.on("blur", () => this.unbindHotkeys(id));

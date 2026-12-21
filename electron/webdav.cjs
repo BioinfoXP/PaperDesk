@@ -617,42 +617,140 @@ class WebDAVSync {
     };
   }
   async uploadFile(file, hash) {
-    if (this.remoteObjects?.has(hash)) return;
     const url = this.url("objects/" + hash);
-    if (!this.remoteObjects) {
+    const localSize = fs.statSync(file).size;
+    let overwriteCorrupted = false;
+    if (this.remoteObjects?.has(hash)) {
+      const rSize = this.remoteObjectSizes?.get(hash);
+      if (rSize !== null && rSize !== undefined && rSize !== localSize) {
+        overwriteCorrupted = true;
+      } else if ((rSize === null || rSize === undefined) && localSize > 5 * 1024 * 1024) {
+        const head = await this.request(url, { method: "HEAD" });
+        await head.body?.cancel();
+        if (head.ok) {
+          const cl = Number(head.headers.get("content-length"));
+          if (Number.isFinite(cl) && cl >= 0 && cl !== localSize) {
+            overwriteCorrupted = true;
+          } else {
+            if (Number.isFinite(cl) && cl > 0) this.remoteObjectSizes?.set(hash, cl);
+            return;
+          }
+        } else if (head.status !== 404) {
+          return;
+        }
+      } else {
+        return;
+      }
+    } else if (!this.remoteObjects) {
       const head = await this.request(url, { method: "HEAD" });
       await head.body?.cancel();
-      if (head.ok) return;
-      if (head.status !== 404)
+      if (head.ok) {
+        const cl = Number(head.headers.get("content-length"));
+        if (!Number.isFinite(cl) || cl <= 0 || cl === localSize) return;
+        overwriteCorrupted = true;
+      } else if (head.status !== 404) {
         throw Error(`检查远端文件失败（HTTP ${head.status}）`);
+      }
     }
-    const r = await this.request(url, {
-      method: "PUT",
-      headers: {
-        "If-None-Match": "*",
-        "Content-Type": "application/octet-stream",
-      },
-      body: Readable.toWeb(fs.createReadStream(file)),
-      duplex: "half",
-    });
+    const doPut = (headers) =>
+      this.request(url, {
+        method: "PUT",
+        timeoutMs: 300000,
+        headers,
+        body: Readable.toWeb(fs.createReadStream(file)),
+        duplex: "half",
+      });
+    const baseHeaders = overwriteCorrupted
+      ? { "Content-Type": "application/octet-stream" }
+      : { "If-None-Match": "*", "Content-Type": "application/octet-stream" };
+    let r = await doPut(baseHeaders);
+    if (overwriteCorrupted && !r.ok && [409, 412].includes(r.status)) {
+      await r.body?.cancel().catch(() => {});
+      const del = await this.request(url, { method: "DELETE" }).catch(() => null);
+      await del?.body?.cancel().catch(() => {});
+      r = await doPut({ "Content-Type": "application/octet-stream" });
+    }
     if (!r.ok && r.status !== 412)
       throw Error(`上传文献附件失败（HTTP ${r.status}）`);
     await r.body?.cancel();
     this.remoteObjects?.add(hash);
+    this.remoteObjectSizes?.set(hash, localSize);
   }
   async downloadFile(hash, target) {
-    const r = await this.request(this.url("objects/" + hash));
-    if (!r.ok || !r.body) throw Error(`下载文献附件失败（HTTP ${r.status}）`);
+    const url = this.url("objects/" + hash);
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    const hasher = crypto.createHash("sha256"),
-      temporary = target + ".tmp";
-    const input = Readable.fromWeb(r.body);
-    input.on("data", (d) => hasher.update(d));
+    const temporary = target + ".tmp";
+    let expectedTotal = 0;
+    let lastGot = 0;
     try {
-      await pipeline(input, fs.createWriteStream(temporary));
-      if (hasher.digest("hex") !== hash)
-        throw Error("下载附件校验失败，已保留本地文件");
-      fs.renameSync(temporary, target);
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (attempt > 0) {
+          this.controller?.signal.throwIfAborted();
+          await new Promise((res) => setTimeout(res, 700 * attempt));
+        }
+        let existingSize = 0;
+        if (attempt > 0 && attempt < 3 && fs.existsSync(temporary)) {
+          existingSize = fs.statSync(temporary).size;
+        } else {
+          fs.rmSync(temporary, { force: true });
+        }
+        const headers = { "Accept-Encoding": "identity" };
+        if (existingSize > 0) headers.Range = `bytes=${existingSize}-`;
+        let r;
+        try {
+          r = await this.request(url, { headers, timeoutMs: 300000 });
+        } catch (e) {
+          if (this.controller?.signal.aborted || attempt >= 3) throw e;
+          continue;
+        }
+        if ((!r.ok && r.status !== 206) || !r.body) {
+          await r.body?.cancel().catch(() => {});
+          if (attempt >= 3) throw Error(`下载文献附件失败（HTTP ${r.status}）`);
+          continue;
+        }
+        let append = false;
+        if (r.status === 206) {
+          const cr = String(r.headers.get("content-range") || "").match(/^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i);
+          if (cr && Number(cr[1]) === existingSize) {
+            append = true;
+            if (cr[3] !== "*") expectedTotal = Number(cr[3]);
+          }
+        } else {
+          const cl = Number(r.headers.get("content-length") || 0);
+          if (cl > 0) expectedTotal = cl;
+        }
+        try {
+          await pipeline(
+            Readable.fromWeb(r.body),
+            fs.createWriteStream(temporary, { flags: append ? "a" : "w" }),
+          );
+        } catch (e) {
+          if (this.controller?.signal.aborted || attempt >= 3) throw e;
+          continue;
+        }
+        lastGot = fs.existsSync(temporary) ? fs.statSync(temporary).size : 0;
+        const actual = await new Promise((resolve, reject) => {
+          const h = crypto.createHash("sha256");
+          const rs = fs.createReadStream(temporary);
+          rs.on("data", (d) => h.update(d));
+          rs.on("end", () => resolve(h.digest("hex")));
+          rs.on("error", reject);
+        });
+        if (actual === hash) {
+          fs.renameSync(temporary, target);
+          return;
+        }
+        if (expectedTotal > 0 && lastGot >= expectedTotal) {
+          fs.rmSync(temporary, { force: true });
+        }
+      }
+      if (expectedTotal > 0 && lastGot === expectedTotal) {
+        try {
+          const del = await this.request(url, { method: "DELETE" });
+          await del.body?.cancel().catch(() => {});
+        } catch {}
+      }
+      throw Error("下载附件校验失败，已保留本地文件");
     } finally {
       fs.rmSync(temporary, { force: true });
     }
@@ -986,8 +1084,11 @@ class WebDAVSync {
       this.state = this.loadState();
       await this.ensureDirectories();
       try {
-        this.remoteObjects = new Set(await this.journal.directory("objects/"));
+        const objSizes = await this.journal.directory("objects/", { withSizes: true });
+        this.remoteObjectSizes = objSizes;
+        this.remoteObjects = new Set(objSizes.keys());
       } catch {
+        this.remoteObjectSizes = null;
         this.remoteObjects = null;
       }
       let remote = await this.manifest();
