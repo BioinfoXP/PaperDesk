@@ -237,12 +237,27 @@ class DavJournal {
         value.documents[key] = [
           ...new Set([...(value.documents[key] || []), entry.revision]),
         ];
-    for (const [key, candidates] of Object.entries(value.documents)) {
+    const docEntries = Object.entries(value.documents);
+    const resolveKey = async ([key, candidates]) => {
+      // Fast-path: single candidate head needs only direct head validation — no need to walk
+      // hundreds of historical ancestors over HTTP when there are no competing heads to prune!
+      if (candidates.length === 1) {
+        const rev = candidates[0];
+        const commit = await this.sync.commit(rev, { allowMissing: true });
+        if (!commit) {
+          delete value.documents[key];
+          return;
+        }
+        if (commit.key !== key) throw Error("同步日志引用了不匹配的文献版本");
+        value.documents[key] = [rev];
+        return;
+      }
       const seen = new Set(),
         ancestors = new Set(),
         missing = new Set(),
         queue = [...candidates];
       while (queue.length) {
+        this.sync.controller?.signal.throwIfAborted();
         const revision = queue.pop();
         if (seen.has(revision)) continue;
         seen.add(revision);
@@ -255,6 +270,13 @@ class DavJournal {
           continue;
         }
         if (commit.key !== key) throw Error("同步日志引用了不匹配的文献版本");
+        // Skip deep historical parent walks on ephemeral task snapshots unless direct parent is a candidate
+        if (commit.kind === "task") {
+          for (const parent of commit.parents) {
+            ancestors.add(parent);
+          }
+          continue;
+        }
         for (const parent of commit.parents) {
           ancestors.add(parent);
           if (!seen.has(parent)) queue.push(parent);
@@ -267,6 +289,10 @@ class DavJournal {
       else delete value.documents[key];
       if (heads.length > 100)
         throw Error("同一篇文献存在过多冲突版本，请先处理冲突");
+    };
+    for (let i = 0; i < docEntries.length; i += 8) {
+      this.sync.controller?.signal.throwIfAborted();
+      await Promise.all(docEntries.slice(i, i + 8).map(resolveKey));
     }
     return { value, etag: null, protocol: "journal" };
   }

@@ -1542,17 +1542,6 @@ async function start() {
       )
         throw Error("无效的调用来源");
       try {
-        if (
-          webdav.busy &&
-          [
-            "sendFigureChat",
-            "editFigureChat",
-            "classifyArticles",
-            "assistNote",
-            "translateCaption",
-          ].includes(name)
-        )
-          throw Error("同步进行中，请等待同步结束后重试；输入草稿已保留");
         return await fn(...args);
       } catch (e) {
         if (e.name === "AbortError")

@@ -738,7 +738,11 @@ select:focus {
   color: #0066d6 !important;
 }
 
-/* macOS System Settings Modals, Chat & Writing Workbench */
+/* macOS System Settings Modals, Fullscreen Readers, Chat & Writing Workbench */
+.figure-reader,
+.figure-reader *,
+.writing-app,
+.writing-app *,
 .modal-overlay,
 .modal-overlay *,
 .modal-backdrop,
@@ -748,9 +752,20 @@ select:focus {
 .cmd-palette-backdrop,
 .cmd-palette-backdrop *,
 .figure-chat,
+.figure-chat *,
 .paper-context-menu,
 .support-lightbox {
   -webkit-app-region: no-drag !important;
+}
+.figure-reader-heading > div:first-child,
+.writing-header .w-brand {
+  -webkit-app-region: drag !important;
+}
+.figure-reader-details > nav,
+.figure-reader-details > nav button,
+.figure-reader-details > nav button * {
+  -webkit-app-region: no-drag !important;
+  pointer-events: auto !important;
 }
 .modal-overlay {
   padding-top: 56px !important;

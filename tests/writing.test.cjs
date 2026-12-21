@@ -459,6 +459,25 @@ test('writing sync batches historical checks, falls back on listing failure and 
 
 });
 
+test('writing sync skips legacy non-head task streaming revisions so sync stays fast',async()=>{
+ const remote=await dav(),f=fixture(),requests=[];
+ const transport={config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),publish:()=>{},controller:new AbortController(),request:async(url,opts={})=>{requests.push({method:opts.method||'GET',url});return fetch(url,opts);}};
+ const sync=new WritingSync(f.w,transport);
+ try{
+  const p=f.w.create({title:'Legacy task bloat'}).projectId;
+  const sec=f.w.require(p,'section:intro');
+  const pid=sec.value.paragraphs[0].id;
+  for(let i=0;i<60;i++)f.w.put(p,'task:legacy1','task',{paragraphId:pid,sectionId:sec.id,instruction:'draft',status:'streaming',content:'tick '+i});
+  f.w.put(p,'task:legacy1','task',{paragraphId:pid,sectionId:sec.id,instruction:'draft',status:'done',content:'final answer'});
+  requests.length=0;
+  const res=await sync.sync();
+  const putCommits=requests.filter(x=>x.method==='PUT'&&x.url.includes('/commits/')).length;
+  // Must upload only the current head of task:legacy1 (plus project/sections), NOT all 60 intermediate ticks!
+  assert.ok(putCommits<20,`expected <20 commit PUTs, got ${putCommits}`);
+  assert.ok(res.uploaded<20);
+ }finally{await remote.close();f.close();}
+});
+
 test('no-ETag WebDAV synchronizes originals, independent chapters and recoverable same-paragraph conflicts without mixing projects',async()=>{const remote=await dav(),a=fixture(),b=fixture();const transport=()=>({config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),request:(...args)=>fetch(...args),publish:()=>{},controller:new AbortController()});const sa=new WritingSync(a.w,transport()),sb=new WritingSync(b.w,transport());try{const p=a.w.create({title:'A manuscript'}).projectId,second=a.w.create({title:'B manuscript'}).projectId,asset=makeAsset(a.w,p);await sa.sync();await sb.sync();assert.equal(b.w.require(p).value.title,'A manuscript');assert.ok(fs.existsSync(b.w.file(p,asset.value.file)));const intro=a.w.require(p,'section:intro'),methods=b.w.require(p,'section:methods');a.w.save(p,intro.id,{paragraphs:[{id:intro.value.paragraphs[0].id,text:'Device A introduction'}]});b.w.save(p,methods.id,{paragraphs:[{id:methods.value.paragraphs[0].id,text:'Device B methods'}]});await sa.sync();await sb.sync();await sa.sync();assert.equal(a.w.require(p,methods.id).value.paragraphs[0].text,'Device B methods');assert.equal(b.w.require(p,intro.id).value.paragraphs[0].text,'Device A introduction');a.w.save(p,intro.id,{notes:'A concurrent thought'});b.w.save(p,intro.id,{notes:'B concurrent thought'});await sa.sync();const result=await sb.sync();assert.ok(result.conflicts>=1);assert.equal(b.w.require(p,intro.id).heads.length,2);assert.equal(b.w.require(p,intro.id).value.notes,'B concurrent thought');assert.throws(()=>b.w.save(p,intro.id,{notes:'overwrite'}),/同步冲突/);const remoteHead=b.w.require(p,intro.id).heads.find(h=>b.w.record(h).value.notes==='A concurrent thought');b.w.restore(p,intro.id,remoteHead);await sb.sync();await sa.sync();assert.equal(a.w.require(p,intro.id).heads.length,1);assert.equal(a.w.require(p,intro.id).value.notes,'A concurrent thought');assert.equal(a.w.require(second).value.title,'B manuscript');const files=[...remote.files.keys()];assert.ok(files.every(k=>k.includes('/manuscripts/v1/')));assert.ok(files.some(k=>k.endsWith('/objects/'+asset.value.file)));}finally{await remote.close();a.close();b.close();}});
 
 

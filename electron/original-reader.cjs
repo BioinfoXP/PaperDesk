@@ -253,6 +253,7 @@ class OriginalReader {
     this.drawers.set(id, drawer);
     const syncPos = () => {
       if (!drawer.isDestroyed() && !reader.isDestroyed()) {
+        if (reader.isMinimized() || !reader.isVisible()) return;
         const b = reader.getBounds();
         const db = drawer.getBounds();
         drawer.setBounds({
@@ -667,7 +668,8 @@ class OriginalReader {
     });
     this.finders.set(id, finder);
     const position = () => {
-      if (!finder.isDestroyed()) {
+      if (!finder.isDestroyed() && !reader.isDestroyed()) {
+        if (reader.isMinimized() || !reader.isVisible()) return;
         const b = reader.getBounds();
         finder.setPosition(b.x + b.width - 450, b.y + 100);
       }
@@ -717,6 +719,9 @@ class OriginalReader {
         minWidth: 720,
         minHeight: 540,
         title,
+        minimizable: true,
+        maximizable: true,
+        skipTaskbar: false,
         backgroundColor: "#2b2d30",
         autoHideMenuBar: true,
         icon: path.join(__dirname, "..", "assets", "icon.ico"),
@@ -859,6 +864,37 @@ class OriginalReader {
     window.webContents.on("did-navigate-in-page", (_, url) => {
       const m = String(url || "").match(/#page=(\d+)/i);
       if (m) this.rememberPage(id, Number(m[1]));
+    });
+    let restoreDrawer = false;
+    window.on("minimize", () => {
+      const popup = this.popups.get(id);
+      if (popup && !popup.isDestroyed()) popup.destroy();
+      const finder = this.finders.get(id);
+      if (finder && !finder.isDestroyed()) finder.hide();
+      const drawer = this.drawers.get(id);
+      if (drawer && !drawer.isDestroyed() && drawer.isVisible()) {
+        restoreDrawer = true;
+        drawer.hide();
+      } else {
+        restoreDrawer = false;
+      }
+    });
+    window.on("restore", () => {
+      if (restoreDrawer) {
+        restoreDrawer = false;
+        const drawer = this.drawers.get(id);
+        if (drawer && !drawer.isDestroyed()) {
+          const b = window.getBounds();
+          const db = drawer.getBounds();
+          drawer.setBounds({
+            x: b.x + b.width - db.width - 8,
+            y: b.y + 52,
+            width: db.width,
+            height: Math.max(320, b.height - 64),
+          });
+          drawer.showInactive();
+        }
+      }
     });
     window.on("closed", () => {
       this.cancelTranslate(id);

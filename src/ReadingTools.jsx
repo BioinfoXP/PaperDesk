@@ -957,6 +957,9 @@ export function FigureReader({
     }),
     [tab, setTab] = useState(initialTab);
   useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+  useEffect(() => {
     try {
       localStorage.setItem("paperdesk-reader-width", String(right));
     } catch {}
@@ -1148,12 +1151,14 @@ export function FigureReader({
         >
           <nav>
             <button
+              type="button"
               className={tab === "summary" ? "active" : ""}
               onClick={() => setTab("summary")}
             >
               逐子图解读
             </button>
             <button
+              type="button"
               className={tab === "notes" ? "active" : ""}
               onClick={() => setTab("notes")}
             >
