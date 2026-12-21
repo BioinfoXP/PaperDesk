@@ -53,9 +53,7 @@ jobs:
         run: ./scripts/package-worker.ps1
 
       - name: Package Electron Windows x64 portable app
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-        run: npm run pack
+        run: node scripts/pack-portable.mjs
 
       - name: Assemble clean portable ZIP & SHA-256 checksum
         id: pkg

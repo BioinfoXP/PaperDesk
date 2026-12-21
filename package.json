@@ -16,6 +16,7 @@
     "test:e2e": "node tests/e2e.cjs",
     "test:layout": "node tests/layout.cjs",
     "pack": "node scripts/pack.mjs",
+    "pack:portable": "node scripts/pack-portable.mjs",
     "release": "npm run build && npm run pack",
     "test:writing": "node tests/writing-e2e.cjs"
   },
