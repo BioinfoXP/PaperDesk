@@ -52,6 +52,12 @@ const { purgeDocument } = require("./document-purge.cjs");
 const { OriginalReader } = require("./original-reader.cjs");
 const { WritingService } = require('./writing-service.cjs');
 const {
+  DEFAULT_REPO,
+  checkForUpdates,
+  downloadAndStageUpdate,
+  launchApplyScript,
+} = require("./updater.cjs");
+const {
   lookupMetadata,
   parseBibliography,
   formatBibTeX,
@@ -63,6 +69,28 @@ let watchHandle = null, watchDebounce = null;
 const watchPending = new Set();
 let analysisQueue = { active: false, paused: false, items: [], currentId: "" };
 let analysisQueueRunner = null;
+let updateCheckTimer = null;
+let updateAbort = null;
+let updateRuntime = {
+  status: "idle", // idle | checking | available | up-to-date | downloading | verifying | extracting | ready | error
+  currentVersion: "",
+  latestVersion: "",
+  hasUpdate: false,
+  releaseName: "",
+  notes: "",
+  publishedAt: "",
+  releaseUrl: `https://github.com/${DEFAULT_REPO}/releases`,
+  downloadUrl: "",
+  assetName: "",
+  assetSize: 0,
+  sha256Url: "",
+  percent: 0,
+  receivedBytes: 0,
+  totalBytes: 0,
+  staged: null,
+  error: "",
+  lastCheckedAt: 0,
+};
 let win,
   store,
   ai,
@@ -1413,6 +1441,91 @@ async function start() {
     openData: () => shell.openPath(root),
     copyText: text => {if(typeof text!=="string"||text.length>2000000)throw Error("复制内容无效");clipboard.writeText(text);return true;},
     openAuthorEmail: () => shell.openExternal("mailto:xp294053@163.com"),
+    openReleasePage: (url) => {
+      const target =
+        typeof url === "string" && /^https:\/\/github\.com\/BioinfoXP\/PaperDesk\b/i.test(url)
+          ? url
+          : `https://github.com/${DEFAULT_REPO}/releases`;
+      return shell.openExternal(target);
+    },
+    updaterState: () => {
+      const pref = { autoCheck: true, autoDownload: false, ...(store.prefs().updater || {}) };
+      return {
+        ...updateRuntime,
+        currentVersion: app.getVersion(),
+        isPackaged: app.isPackaged,
+        autoCheck: pref.autoCheck !== false,
+        autoDownload: !!pref.autoDownload,
+        stagedReady: !!(updateRuntime.staged && updateRuntime.status === "ready"),
+      };
+    },
+    saveUpdaterSettings: (cfg = {}) => {
+      const next = {
+        autoCheck: cfg.autoCheck !== false,
+        autoDownload: !!cfg.autoDownload,
+      };
+      store.pref("updater", next);
+      emit({
+        type: "updateStatus",
+        state: {
+          ...updateRuntime,
+          currentVersion: app.getVersion(),
+          isPackaged: app.isPackaged,
+          ...next,
+          stagedReady: !!(updateRuntime.staged && updateRuntime.status === "ready"),
+        },
+      });
+      return next;
+    },
+    checkForUpdates: async ({ silent = false } = {}) => {
+      return runUpdateCheck({ silent });
+    },
+    downloadUpdate: async ({ autoApply = false } = {}) => {
+      return runUpdateDownload({ autoApply });
+    },
+    cancelUpdateDownload: () => {
+      if (updateAbort) {
+        updateAbort.abort();
+        updateAbort = null;
+      }
+      if (["downloading", "verifying", "extracting"].includes(updateRuntime.status)) {
+        setUpdateRuntime({
+          status: updateRuntime.hasUpdate ? "available" : "idle",
+          percent: 0,
+          receivedBytes: 0,
+          error: "",
+        });
+      }
+      return true;
+    },
+    applyUpdate: () => {
+      if (!updateRuntime.staged || updateRuntime.status !== "ready") {
+        throw Error("更新尚未下载就绪，请先下载更新包");
+      }
+      if (
+        importBusy ||
+        backupBusy ||
+        webdav?.busy ||
+        jobs.size ||
+        noteJobs.size ||
+        libraryTools.chatJobs.size ||
+        libraryTools.classifyJobs.size ||
+        libraryTools.compareJobs.size ||
+        writingService.busy
+      ) {
+        throw Error("当前仍有导入、分析、写作或同步任务在进行，请等待结束后再重启升级");
+      }
+      const appDir = app.isPackaged ? path.dirname(process.execPath) : "";
+      launchApplyScript({
+        pid: process.pid,
+        appDir,
+        payloadDir: updateRuntime.staged.payloadDir,
+        stageDir: updateRuntime.staged.stageDir,
+        dataDir: root,
+      });
+      setTimeout(() => app.quit(), 180);
+      return true;
+    },
     usage: () => shell.openExternal("https://chatgpt.com/settings/usage"),
     windowControl: (action) => {
       if (!win || win.isDestroyed()) return false;
@@ -1487,6 +1600,130 @@ async function start() {
   win.setTitle(`PaperDesk ${app.getVersion()} · 文献工作台`);
   // Warm up persistent PDF render worker in idle background to eliminate first-open latency.
   setTimeout(() => worker({ op: "ping" }).catch(() => {}), 2500);
+  // Delayed non-blocking startup GitHub update check (respects user toggle, skipped during automated tests).
+  const upPref = { autoCheck: true, autoDownload: false, ...(store.prefs().updater || {}) };
+  if (upPref.autoCheck !== false && !process.env.PAPERDESK_DISABLE_AUTO_ENRICH) {
+    updateCheckTimer = setTimeout(() => {
+      runUpdateCheck({ silent: true }).catch(() => {});
+    }, 6000);
+  }
+}
+
+function setUpdateRuntime(patch) {
+  updateRuntime = {
+    ...updateRuntime,
+    ...patch,
+    currentVersion: app.getVersion(),
+  };
+  const pref = { autoCheck: true, autoDownload: false, ...(store?.prefs?.().updater || {}) };
+  emit({
+    type: "updateStatus",
+    state: {
+      ...updateRuntime,
+      isPackaged: app.isPackaged,
+      autoCheck: pref.autoCheck !== false,
+      autoDownload: !!pref.autoDownload,
+      stagedReady: !!(updateRuntime.staged && updateRuntime.status === "ready"),
+    },
+  });
+}
+
+async function runUpdateCheck({ silent = false } = {}) {
+  if (["checking", "downloading", "verifying", "extracting"].includes(updateRuntime.status)) {
+    return updateRuntime;
+  }
+  setUpdateRuntime({ status: "checking", error: "" });
+  try {
+    const info = await checkForUpdates({
+      currentVersion: app.getVersion(),
+      repo: DEFAULT_REPO,
+      fetchImpl: (u, opts) => net.fetch(u, opts),
+    });
+    const nextStatus = info.hasUpdate
+      ? updateRuntime.staged?.latestVersion === info.latestVersion
+        ? "ready"
+        : "available"
+      : "up-to-date";
+    setUpdateRuntime({
+      ...info,
+      status: nextStatus,
+      error: "",
+      lastCheckedAt: Date.now(),
+    });
+    const pref = { autoCheck: true, autoDownload: false, ...(store.prefs().updater || {}) };
+    if (info.hasUpdate && info.downloadUrl && pref.autoDownload && app.isPackaged && nextStatus === "available") {
+      runUpdateDownload({ autoApply: false }).catch(() => {});
+    }
+    return updateRuntime;
+  } catch (e) {
+    const msg = e?.message || "无法连接 GitHub 检查更新";
+    setUpdateRuntime({
+      status: silent ? "idle" : "error",
+      error: silent ? "" : msg,
+      lastCheckedAt: Date.now(),
+    });
+    if (!silent) throw Error(msg);
+    return updateRuntime;
+  }
+}
+
+async function runUpdateDownload({ autoApply = false } = {}) {
+  if (["downloading", "verifying", "extracting"].includes(updateRuntime.status)) {
+    return updateRuntime;
+  }
+  if (!updateRuntime.hasUpdate || !updateRuntime.downloadUrl) {
+    const info = await runUpdateCheck({ silent: false });
+    if (!info.hasUpdate) throw Error("当前已是最新版本");
+    if (!info.downloadUrl) throw Error("该版本暂未附带 Windows 免安装便携包，请手动前往 GitHub 下载");
+  }
+  if (updateRuntime.staged && updateRuntime.staged.latestVersion === updateRuntime.latestVersion && fs.existsSync(updateRuntime.staged.payloadDir)) {
+    setUpdateRuntime({ status: "ready", percent: 100, error: "" });
+    return updateRuntime;
+  }
+  const controller = new AbortController();
+  updateAbort = controller;
+  setUpdateRuntime({ status: "downloading", percent: 0, receivedBytes: 0, totalBytes: updateRuntime.assetSize || 0, error: "" });
+  try {
+    const staged = await downloadAndStageUpdate(updateRuntime, {
+      fetchImpl: (u, opts) => net.fetch(u, opts),
+      signal: controller.signal,
+      onProgress: (p) => {
+        setUpdateRuntime({
+          status: p.stage,
+          percent: p.percent || 0,
+          receivedBytes: p.receivedBytes || 0,
+          totalBytes: p.totalBytes || updateRuntime.assetSize || 0,
+        });
+      },
+    });
+    setUpdateRuntime({
+      status: "ready",
+      percent: 100,
+      staged,
+      error: "",
+    });
+    if (autoApply && app.isPackaged) {
+      const appDir = path.dirname(process.execPath);
+      launchApplyScript({
+        pid: process.pid,
+        appDir,
+        payloadDir: staged.payloadDir,
+        stageDir: staged.stageDir,
+        dataDir: root,
+      });
+      setTimeout(() => app.quit(), 250);
+    }
+    return updateRuntime;
+  } catch (e) {
+    if (e?.name === "AbortError") {
+      setUpdateRuntime({ status: "available", percent: 0, receivedBytes: 0, error: "" });
+      throw e;
+    }
+    setUpdateRuntime({ status: "error", error: e?.message || "下载更新失败" });
+    throw Error(e?.message || "下载更新失败");
+  } finally {
+    if (updateAbort === controller) updateAbort = null;
+  }
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -1509,6 +1746,8 @@ else {
     clearTimeout(autoPushTimer);
     clearTimeout(startupSyncTimer);
     clearTimeout(watchDebounce);
+    clearTimeout(updateCheckTimer);
+    try { updateAbort?.abort(); } catch {}
     try { watchHandle?.close(); } catch {}
     originalReader?.close();
     webdav?.cancel();

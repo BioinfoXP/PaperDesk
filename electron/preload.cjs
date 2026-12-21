@@ -92,6 +92,13 @@ const methods = [
   "openData",
   "usage",
   "windowControl",
+  "updaterState",
+  "saveUpdaterSettings",
+  "checkForUpdates",
+  "downloadUpdate",
+  "applyUpdate",
+  "cancelUpdateDownload",
+  "openReleasePage",
 ];
 const api = Object.fromEntries(
   methods.map((m) => [

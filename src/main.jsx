@@ -231,7 +231,8 @@ function App() {
       ),
     ),
     [noteOpen, setNoteOpen] = useState(false),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    [updateState, setUpdateState] = useState(null);
   const libraryWidth = Math.min(
     navigationWidth,
     Math.max(240, Math.floor(viewportWidth * 0.28)),
@@ -338,6 +339,7 @@ function App() {
       if (e.type === "session")
         setBoot((b) => (b ? { ...b, session: e.session } : b));
       if (e.type === "analysisQueue" && e.queue) setAnalysisQueue(e.queue);
+      if (e.type === "updateStatus" && e.state) setUpdateState(e.state);
       if (e.type === "analysis") {
         setActiveJobs((j) => ({
           ...j,
@@ -371,6 +373,7 @@ function App() {
   }, [toast]);
   useEffect(() => {
     api.analysisQueueStatus?.().then((q) => q && setAnalysisQueue(q)).catch(() => {});
+    api.updaterState?.().then((u) => u && setUpdateState(u)).catch(() => {});
   }, []);
   const removeFigure = (f,removed=true) => execute(async()=>{
     const d=await api.setFigureRemoved(doc.id,f.id,removed);setDoc(d);
@@ -2159,6 +2162,33 @@ function App() {
             </>
           )}
           <span className="statusbar-spacer" />
+          {updateState && (updateState.hasUpdate || ["downloading", "verifying", "extracting", "ready"].includes(updateState.status)) && (
+            <>
+              <button
+                type="button"
+                className="statusbar-update-pill"
+                title="点击查看版本更新与无损升级选项"
+                onClick={() => {
+                  setSettingsInitialTab("about");
+                  setSettings(true);
+                }}
+              >
+                <Sparkles size={12} />
+                <span>
+                  {updateState.status === "ready"
+                    ? `新版本 v${updateState.latestVersion} 已就绪 · 点击重启升级`
+                    : updateState.status === "downloading"
+                      ? `正在下载 v${updateState.latestVersion} (${updateState.percent || 0}%)`
+                      : updateState.status === "verifying"
+                        ? "正在校验更新包…"
+                        : updateState.status === "extracting"
+                          ? "正在解压准备升级…"
+                          : `发现新版本 v${updateState.latestVersion} · 点击升级`}
+                </span>
+              </button>
+              <span className="statusbar-sep" />
+            </>
+          )}
           {boot?.ai?.usage?.totalTokens > 0 && (
             <span className="statusbar-item" title="本机累计 AI Token 用量">
               AI 用量 {boot.ai.usage.totalTokens.toLocaleString()} tokens
@@ -3964,6 +3994,7 @@ function SettingsModal({ boot, initialTab = "ai", onClose, onOpenDuplicates, exe
           </div>
         </div>
         <div role="tabpanel" id="settings-panel-about" aria-labelledby="settings-tab-about" hidden={settingsTab!=="about"}>
+          <UpdaterPanel boot={boot} execute={execute} notify={notify} />
           <section className="about-card"><div className="about-identity"><div className="about-mark"><BookOpen size={30}/></div><span className="about-eyebrow">LOCAL RESEARCH WORKSPACE</span><h2>PaperDesk</h2><p className="about-description">让阅读更专注，让研究有迹可循。</p><div className="author-profile"><small>DESIGNED & DEVELOPED BY</small><h3>Peng Xia</h3><span>Affiliation</span><p>School of Basic Medical Sciences,<br/>Lanzhou University</p><button className="author-email" onClick={()=>execute(()=>api.openAuthorEmail())}>xp294053@163.com <ExternalLink size={14}/></button></div></div><div className="support-card"><div className="support-bear" aria-hidden="true"><i/><i/><span>ʕ •ᴥ• ʔ</span></div><span className="support-tag">A LITTLE THANK YOU</span><h3>请小熊喝杯热可可</h3><p>如果 PaperDesk 陪你读懂了一张图，<br/>也可以给作者一点小小的鼓励。</p><button className="support-preview" title="放大赞赏码" onClick={()=>setSupportOpen(true)}><div className="support-qr-crop"><img src={supportCode} alt="Peng Xia 微信赞赏码"/></div><span>点击查看清晰赞赏码 ↗</span></button><small>随心支持，感谢每一份温暖 ♡</small></div>{supportOpen&&<div className="support-lightbox" role="dialog" aria-label="微信赞赏码" onClick={()=>setSupportOpen(false)}><button className="support-close" onClick={()=>setSupportOpen(false)} aria-label="关闭赞赏码">×</button><img src={supportCode} alt="微信赞赏码原图" onClick={e=>e.stopPropagation()}/><p>微信扫一扫 · 感谢支持 Peng Xia ♡</p></div>}<small>版本 {boot.version} · 本地文献与逐图阅读工作台</small></section>
         </div>
         <div className="settings-version">
@@ -3971,6 +4002,169 @@ function SettingsModal({ boot, initialTab = "ai", onClose, onOpenDuplicates, exe
         </div>
       </div>
     </Modal>
+  );
+}
+
+function UpdaterPanel({ boot, execute, notify }) {
+  const [st, setSt] = useState(null);
+  useEffect(() => {
+    api.updaterState?.().then((u) => u && setSt(u)).catch(() => {});
+    return api.onEvent((e) => {
+      if (e.type === "updateStatus" && e.state) setSt(e.state);
+    });
+  }, []);
+  const busy = ["checking", "downloading", "verifying", "extracting"].includes(st?.status);
+  const fmtMb = (b) => (b > 0 ? (b / 1048576).toFixed(1) + " MB" : "");
+  const togglePref = (patch) =>
+    execute(async () => {
+      const next = {
+        autoCheck: st?.autoCheck !== false,
+        autoDownload: !!st?.autoDownload,
+        ...patch,
+      };
+      await api.saveUpdaterSettings(next);
+      setSt((cur) => ({ ...(cur || {}), ...next }));
+      notify("更新偏好已保存");
+    });
+
+  return (
+    <section className="updater-card" aria-label="版本更新与无损升级">
+      <div className="updater-head">
+        <div>
+          <strong>GitHub 版本更新与无损升级</strong>
+          <small>
+            当前版本 v{st?.currentVersion || boot?.version || "0.8.0"}
+            {st?.status === "up-to-date" && " · 已是最新版本"}
+            {st?.hasUpdate && ` · 发现新版本 v${st.latestVersion}`}
+          </small>
+        </div>
+        <div className="updater-actions">
+          <button
+            type="button"
+            className="secondary small"
+            disabled={busy}
+            onClick={() =>
+              execute(async () => {
+                const res = await api.checkForUpdates({ silent: false });
+                if (res?.hasUpdate) notify(`发现新版本 v${res.latestVersion}，可一键无损升级`);
+                else notify("当前已是最新版本");
+              })
+            }
+          >
+            {st?.status === "checking" ? "检查中…" : "检查更新"}
+          </button>
+          <button
+            type="button"
+            className="secondary small"
+            onClick={() => execute(() => api.openReleasePage(st?.releaseUrl))}
+          >
+            GitHub Releases ↗
+          </button>
+        </div>
+      </div>
+
+      {st?.error && <p className="updater-error">{st.error}</p>}
+
+      {st?.hasUpdate && (
+        <div className="updater-banner">
+          <div className="updater-banner-info">
+            <strong>{st.releaseName || `PaperDesk v${st.latestVersion}`}</strong>
+            {st.assetSize > 0 && <small>便携更新包：{fmtMb(st.assetSize)}</small>}
+            {st.notes && <pre className="updater-notes">{st.notes.slice(0, 600)}</pre>}
+          </div>
+          {["downloading", "verifying", "extracting"].includes(st.status) ? (
+            <div className="updater-progress-wrap">
+              <div className="updater-progress-bar">
+                <div style={{ width: `${Math.max(4, st.percent || 0)}%` }} />
+              </div>
+              <div className="updater-progress-meta">
+                <span>
+                  {st.status === "downloading"
+                    ? `正在下载 ${st.percent || 0}%${st.totalBytes ? `（${fmtMb(st.receivedBytes)} / ${fmtMb(st.totalBytes)}）` : ""}`
+                    : st.status === "verifying"
+                      ? "正在验证 SHA-256 校验和…"
+                      : "正在解压准备替换程序文件…"}
+                </span>
+                <button
+                  type="button"
+                  className="secondary small"
+                  onClick={() => execute(() => api.cancelUpdateDownload())}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          ) : st.status === "ready" ? (
+            <div className="updater-cta-row">
+              <button
+                type="button"
+                className="primary small"
+                onClick={() =>
+                  execute(async () => {
+                    await api.applyUpdate();
+                    notify("正在退出并无损应用更新，请稍候自动重启…");
+                  })
+                }
+              >
+                立即重启并无损升级
+              </button>
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => execute(() => api.openReleasePage(st.releaseUrl))}
+              >
+                手动前往 GitHub 下载
+              </button>
+            </div>
+          ) : (
+            <div className="updater-cta-row">
+              {st.isPackaged && st.downloadUrl && (
+                <button
+                  type="button"
+                  className="primary small"
+                  onClick={() =>
+                    execute(async () => {
+                      await api.downloadUpdate({ autoApply: true });
+                    })
+                  }
+                >
+                  一键自动下载并升级
+                </button>
+              )}
+              <button
+                type="button"
+                className="secondary small"
+                onClick={() => execute(() => api.openReleasePage(st.releaseUrl))}
+              >
+                手动前往 GitHub 下载
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="updater-toggles">
+        <label className="inline-check">
+          <input
+            type="checkbox"
+            checked={st?.autoCheck !== false}
+            onChange={(e) => togglePref({ autoCheck: e.target.checked })}
+          />
+          启动时自动检查 GitHub 新版本
+        </label>
+        <label className="inline-check">
+          <input
+            type="checkbox"
+            checked={!!st?.autoDownload}
+            onChange={(e) => togglePref({ autoDownload: e.target.checked })}
+          />
+          发现新版本时自动在后台下载，就绪后提示重启升级
+        </label>
+      </div>
+      <p className="field-hint" style={{ marginTop: 6, marginBottom: 0 }}>
+        安全保障：自动升级仅更新程序文件并自动校验 SHA-256，绝不触碰本机 data/ 目录中的文献、笔记、PDF 荧光笔标注与加密凭据。
+      </p>
+    </section>
   );
 }
 

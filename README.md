@@ -13,8 +13,14 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-3a3a3c?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Stack-Electron%20%2B%20React%20%2B%20PyMuPDF-1c1c1e?style=flat-square" alt="Stack" />
   <img src="https://img.shields.io/badge/AI-DeepSeek%20V4%20%7C%20ChatGPT%20%7C%20OpenAI%20API-10b981?style=flat-square" alt="AI" />
-  <img src="https://img.shields.io/badge/Tests-118%20Passing-34c759?style=flat-square" alt="Tests" />
+  <img src="https://img.shields.io/badge/Tests-123%20Passing-34c759?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/Privacy-Local--First-6366f1?style=flat-square" alt="Local-First" />
+</p>
+
+<p>
+  <a href="https://github.com/BioinfoXP/PaperDesk/releases/latest">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E5%85%8D%E5%AE%89%E8%A3%85%E4%BE%BF%E6%90%BA%E7%89%88%20(v0.8.0)-007aff?style=for-the-badge" alt="下载 Windows x64 免安装便携版" />
+  </a>
 </p>
 
 <p>
@@ -215,13 +221,14 @@ flowchart LR
 
 ## 🚀 快速开始与开发构建
 
-### 1. 终端用户（Windows x64 便携版）
-1. 获取 Windows x64 便携包并解压至任意具备读写权限的目录（请勿在压缩包预览中直接运行）。
+### 1. 终端用户（Windows x64 免安装便携版）
+1. 前往 [**GitHub Releases**](https://github.com/BioinfoXP/PaperDesk/releases/latest) 下载 `PaperDesk-0.8.0-Windows-x64.zip` 并解压至任意具备读写权限的目录（请勿在压缩包预览中直接运行）。
 2. 双击 `PaperDesk.exe` 即可启动，**无需安装 Python 或 Node.js**。
 3. 拖入 PDF / 文件夹，或在「设置 → 本地数据」开启 **Watch Folder 自动监控目录**；所有资料保存在程序旁的 `data/` 目录中。
+4. **内置无损升级**：在「设置 → 关于」支持自动或手动检查 GitHub 新版本、SHA-256 校验与一键在线升级，**升级过程仅更新程序文件，绝不触碰本机 `data/` 目录中的文献、笔记与密钥**。
 
-### 2. 开发者从源码构建
-环境要求：**Node.js 24+**、**Python 3.12+**（依赖版本锁定于 [package-lock.json](package-lock.json) 与 [worker/requirements.txt](worker/requirements.txt)）。
+### 2. 开发者从源码构建 & 自动发布流水线
+环境要求：**Node.js 24+**、**Python 3.12+**（依赖版本锁定于 [package-lock.json](package-lock.json) 与 [worker/requirements.txt](worker/requirements.txt)）。仓库已配置 [GitHub Actions 自动构建流水线](.github/workflows/release.yml)，推送 `v*` 标签即可在云端自动完成测试、打包并发布免安装便携版与 SHA-256 校验文件。
 
 ```powershell
 # 1. 安装前端与 Electron 依赖
@@ -230,7 +237,7 @@ npm.cmd ci
 # 2. 安装 Python PDF 工作进程依赖
 python -m pip install -r worker/requirements.txt
 
-# 3. 构建前端资源并运行 118 项单元测试
+# 3. 构建前端资源并运行 123 项单元测试
 npm.cmd run build
 npm.cmd test
 
@@ -262,6 +269,7 @@ PaperDesk/
 │   ├── ai.cjs                  # DeepSeek V4 / ChatGPT / OpenAI 兼容与多模型分任务路由
 │   ├── metadata.cjs            # Crossref/PubMed 联网补全、BibTeX/RIS 导入与导出
 │   ├── webdav.cjs              # WebDAV 双协议同步、三方自动合并与冲突处理
+│   ├── updater.cjs             # GitHub Releases 版本检查、SHA-256 校验与不伤 data/ 无损升级
 │   └── writing-*.cjs           # 学术写作工作台引擎、真实引文核验与 Word 导出
 ├── src/                        # React + Vite 渲染层
 │   ├── main.jsx                # 主工作台、智能视图、右键菜单、拖拽归类与快捷键

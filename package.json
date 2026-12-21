@@ -12,7 +12,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "node scripts/build.mjs",
     "start": "electron .",
-    "test": "node --test tests/core.test.cjs tests/reading.test.cjs tests/webdav.test.cjs tests/library-tools.test.cjs tests/library-management.test.cjs tests/analysis.test.cjs tests/dav-xml.test.cjs tests/document-files.test.cjs tests/chat-service.test.cjs tests/writing.test.cjs tests/v080-upgrades.test.cjs",
+    "test": "node --test tests/core.test.cjs tests/reading.test.cjs tests/webdav.test.cjs tests/library-tools.test.cjs tests/library-management.test.cjs tests/analysis.test.cjs tests/dav-xml.test.cjs tests/document-files.test.cjs tests/chat-service.test.cjs tests/writing.test.cjs tests/v080-upgrades.test.cjs tests/updater.test.cjs",
     "test:e2e": "node tests/e2e.cjs",
     "test:layout": "node tests/layout.cjs",
     "pack": "node scripts/pack.mjs",

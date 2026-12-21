@@ -1,0 +1,111 @@
+name: Build & Release Windows Portable
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (leave empty to use package.json version, e.g. v0.8.0)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-portable:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "worker/requirements.txt"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Python PDF worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r worker/requirements.txt
+
+      - name: Build frontend & run full unit test suite
+        run: |
+          npm run build
+          npm test
+
+      - name: Package standalone Python PDF worker
+        shell: pwsh
+        run: ./scripts/package-worker.ps1
+
+      - name: Package Electron Windows x64 portable app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run pack
+
+      - name: Assemble clean portable ZIP & SHA-256 checksum
+        id: pkg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } elseif ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v$ver" }
+          $stage = Join-Path $env:RUNNER_TEMP "PaperDesk-$ver"
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          Copy-Item "release/v$ver/win-unpacked" $stage -Recurse -Force
+          # Strictly ensure no data/ directory ever enters a release archive
+          $accidentalData = Join-Path $stage "data"
+          if (Test-Path $accidentalData) { Remove-Item $accidentalData -Recurse -Force }
+          if (Test-Path "使用说明.md") { Copy-Item "使用说明.md" $stage -Force }
+
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          $zipName = "PaperDesk-$ver-Windows-x64.zip"
+          $zipPath = Join-Path (Resolve-Path "artifacts") $zipName
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLower()
+          $shaPath = "$zipPath.sha256"
+          Set-Content -Path $shaPath -Value "$hash  $zipName" -Encoding Ascii
+
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "zip=$zipPath" >> $env:GITHUB_OUTPUT
+          echo "sha=$shaPath" >> $env:GITHUB_OUTPUT
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaperDesk-${{ steps.pkg.outputs.version }}-Windows-x64
+          path: |
+            artifacts/*.zip
+            artifacts/*.sha256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: PaperDesk ${{ steps.pkg.outputs.tag }} (Windows x64 免安装便携版)
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ### 📥 Windows x64 免安装便携版
+            1. 下载下方 `PaperDesk-${{ steps.pkg.outputs.version }}-Windows-x64.zip` 并解压至任意可写目录。
+            2. 双击 `PaperDesk.exe` 即可运行（无需安装 Python 或 Node.js）。
+            3. **无损升级说明**：软件内置自动/手动更新检查（设置 → 关于），升级过程仅替换程序文件，**绝不修改本机 `data/` 目录中的文献、笔记与密钥**。
+          files: |
+            artifacts/*.zip
+            artifacts/*.sha256
