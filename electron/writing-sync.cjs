@@ -229,7 +229,11 @@ class WritingSync {
     // (load() never walks task parents, so uploading thousands of legacy streaming ticks only stalls sync).
     const entities=this.w.entities();
     const taskHeads=new Set();
-    for(const e of entities){if(e.id.startsWith('task:'))for(const h of e.heads)taskHeads.add(h);}
+    const deletedAssets=new Set();
+    for(const e of entities){
+      if(e.id.startsWith('task:'))for(const h of e.heads)taskHeads.add(h);
+      if(e.kind==='asset'&&e.value?.deleted)deletedAssets.add(e.projectId+'|'+e.id);
+    }
     const rows=allRows.filter(row=>!row.id.startsWith('task:')||taskHeads.has(row.revision));
     this.transport.publish({stage:'核对写作历史版本',current:'',completed:0,total:rows.length,syncUnit:'writing-revisions',writingUploaded:0});this.commits.clear();this.validatedFiles=new Set();
     // One fresh server listing per directory replaces a HEAD request per historical
@@ -258,10 +262,14 @@ class WritingSync {
           continue;
         }
         // For asset revisions, skip disk re-hashing & network calls ONLY when both commit and all objects
-        // exist on server AND remote size matches local file size (otherwise self-heal corrupted remote copy!).
+        // exist on server AND remote size matches local file size (or asset is already deleted!).
         if(this.remoteFiles.objects){
           try{
             const rec=this.w.record(row.revision);
+            if(deletedAssets.has(rec.projectId+'|'+rec.id)){
+              count++;
+              continue;
+            }
             const names=[rec.value?.file,rec.value?.preview].filter(Boolean);
             const allValidOnRemote=names.every(n=>{
               if(!this.remoteFiles.objects.has(n))return false;
@@ -293,7 +301,9 @@ class WritingSync {
         const row=pending[cursor++];
         this.controller?.signal.throwIfAborted();
         const r=this.w.record(row.revision);
-        uploaded+=await this.files(r);
+        if(!(r.kind==='asset'&&deletedAssets.has(r.projectId+'|'+r.id))){
+          uploaded+=await this.files(r);
+        }
         if(await this.immutable('commits/'+row.revision+'.json',Buffer.from(JSON.stringify(r))))uploaded++;
         count++;
         reportProgress();
