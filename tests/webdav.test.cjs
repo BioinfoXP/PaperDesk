@@ -6,7 +6,12 @@ const fs = require("node:fs"),
   http = require("node:http"),
   crypto = require("node:crypto");
 const { Store, fileHash } = require("../electron/core.cjs"),
-  { WebDAVSync } = require("../electron/webdav.cjs");
+  {
+    WebDAVSync,
+    encryptConfigBundle,
+    decryptConfigBundle,
+  } = require("../electron/webdav.cjs");
+const { AI } = require("../electron/ai.cjs");
 const { LibraryTools } = require("../electron/library-tools.cjs");
 const { purgeDocument } = require('../electron/document-purge.cjs');
 const safe = {
@@ -559,6 +564,183 @@ test("new device sync succeeds in journal mode even when an ancient ancestor com
   } finally {
     a.store.close();
     b.store.close();
+    await remote.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("WebDAV end-to-end encrypted config & API keys bundle syncs ready-to-use to a new device with zero plaintext leakage", async () => {
+  const remote = await server({ etag: "strong" }),
+    base = fs.mkdtempSync(path.join(os.tmpdir(), "paperdesk-config-sync-"));
+  // Distinct per-device OS safeStorage prefixes to prove raw .bin files are NOT copied verbatim
+  const makeSafe = (tag) => ({
+    isEncryptionAvailable: () => true,
+    encryptString: (s) => Buffer.from(tag + "::" + s, "utf8"),
+    decryptString: (b) => {
+      const txt = Buffer.from(b).toString("utf8");
+      if (!txt.startsWith(tag + "::")) throw Error("wrong machine DPAPI key");
+      return txt.slice(tag.length + 2);
+    },
+  });
+  const rootA = path.join(base, "A"),
+    rootB = path.join(base, "B");
+  const storeA = new Store(rootA),
+    storeB = new Store(rootB);
+  const safeA = makeSafe("DEV-A"),
+    safeB = makeSafe("DEV-B");
+  const aiA = new AI(rootA, safeA, null, storeA),
+    aiB = new AI(rootB, safeB, null, storeB);
+  const eventsB = [];
+  const syncA = new WebDAVSync({ root: rootA, store: storeA, safeStorage: safeA });
+  const syncB = new WebDAVSync({
+    root: rootB,
+    store: storeB,
+    safeStorage: safeB,
+    onStatus: (e) => eventsB.push(e),
+  });
+  try {
+    syncA.save({
+      enabled: true,
+      url: remote.url,
+      username: "test-user",
+      password: "synthetic-webdav-password",
+      remoteFolder: "PaperDesk",
+    });
+    syncB.save({
+      enabled: true,
+      url: remote.url,
+      username: "test-user",
+      password: "synthetic-webdav-password",
+      remoteFolder: "PaperDesk",
+    });
+
+    // Configure AI + 3 API keys + UI & updater prefs on Device A
+    aiA.save({
+      provider: "deepseek",
+      deepseekBaseURL: "https://api.deepseek.com",
+      deepseekApiKey: "sk-ds-secret-alpha-998877",
+      apiKey: "sk-openai-secret-beta-665544",
+      visionEnabled: true,
+      visionProvider: "api",
+      visionBaseURL: "https://vision.example.com/v1",
+      visionApiKey: "sk-vision-secret-gamma-332211",
+      visionModel: "qwen-vl-max",
+      model: "deepseek-flash",
+      fastModel: "deepseek-chat",
+      deepseekReasoningEffort: "max",
+      deepseekAutoVision: true,
+      customInstructions: "Focus on single-cell tumor immunology",
+    });
+    storeA.pref("uiTheme", "dark");
+    storeA.pref("uiFontScale", "1.12");
+    storeA.pref("uiSummaryMode", "detailed");
+    storeA.pref("autoEnrichMetadata", false);
+    storeA.pref("updater", {
+      autoCheck: true,
+      autoDownload: true,
+      useMirror: true,
+      customMirror: "https://mirror.example.com/",
+    });
+
+    const resA = await syncA.sync();
+    assert.equal(resA.configSync, "uploaded");
+
+    // Verify zero plaintext leakage on WebDAV
+    const rawBundle = remote.files.get("/dav/PaperDesk/v1/config-bundle.enc.json")?.toString("utf8");
+    assert.ok(rawBundle, "encrypted config bundle must exist on WebDAV");
+    for (const secret of [
+      "sk-ds-secret-alpha-998877",
+      "sk-openai-secret-beta-665544",
+      "sk-vision-secret-gamma-332211",
+      "synthetic-webdav-password",
+      "deepseek-flash",
+      "single-cell tumor immunology",
+      "DEV-A::",
+    ]) {
+      assert.ok(!rawBundle.includes(secret), `WebDAV bundle must NOT leak plaintext: ${secret}`);
+    }
+
+    // Wrong password cannot decrypt
+    assert.throws(
+      () => decryptConfigBundle(JSON.parse(rawBundle), "test-user\0wrong-password\0paperdesk-config-v1"),
+    );
+
+    // Brand-new Device B syncs and becomes immediately ready to use
+    const resB = await syncB.sync();
+    assert.equal(resB.configSync, "downloaded");
+    assert.ok(eventsB.some((e) => e.type === "configSynced" && e.action === "downloaded"));
+
+    const cfgB = aiB.config();
+    assert.equal(cfgB.provider, "deepseek");
+    assert.equal(cfgB.model, "deepseek-flash");
+    assert.equal(cfgB.fastModel, "deepseek-chat");
+    assert.equal(cfgB.deepseekReasoningEffort, "max");
+    assert.equal(cfgB.visionEnabled, true);
+    assert.equal(cfgB.visionModel, "qwen-vl-max");
+    assert.equal(cfgB.customInstructions, "Focus on single-cell tumor immunology");
+    assert.equal(cfgB.hasDeepseekKey, true);
+    assert.equal(cfgB.hasApiKey, true);
+    assert.equal(cfgB.hasVisionKey, true);
+    // Keys must be re-encrypted with Device B's own safeStorage and readable by AI.key()
+    assert.equal(aiB.key("deepseek"), "sk-ds-secret-alpha-998877");
+    assert.equal(aiB.key("api"), "sk-openai-secret-beta-665544");
+    assert.equal(aiB.key("vision"), "sk-vision-secret-gamma-332211");
+    assert.equal(storeB.prefs().uiTheme, "dark");
+    assert.equal(storeB.prefs().uiFontScale, "1.12");
+    assert.equal(storeB.prefs().uiSummaryMode, "detailed");
+    assert.equal(storeB.prefs().autoEnrichMetadata, false);
+    assert.equal(storeB.prefs().updater.customMirror, "https://mirror.example.com/");
+
+    // Repeating sync with no changes is a no-op
+    assert.equal((await syncB.sync()).configSync, "unchanged");
+
+    // Device B updates model & key -> Device A pulls the newer config
+    aiB.save({
+      provider: "deepseek",
+      model: "deepseek-v4-pro",
+      deepseekApiKey: "sk-ds-rotated-key-2026",
+    });
+    assert.equal((await syncB.sync()).configSync, "uploaded");
+    assert.equal((await syncA.sync()).configSync, "downloaded");
+    assert.equal(aiA.config().model, "deepseek-v4-pro");
+    assert.equal(aiA.key("deepseek"), "sk-ds-rotated-key-2026");
+
+    // Opt-out disables config sync cleanly
+    syncA.save({ syncConfig: false });
+    aiA.save({ provider: "deepseek", model: "deepseek-local-only" });
+    assert.equal((await syncA.sync()).configSync, "disabled");
+    assert.equal((await syncB.sync()).configSync, "unchanged");
+    assert.equal(aiB.config().model, "deepseek-v4-pro");
+
+    // Tampered / wrong-password remote bundle: fresh device gets non-fatal configError, configured device re-encrypts
+    const badEnvelope = encryptConfigBundle(
+      { version: 1, updatedAt: Date.now() + 99999, ai: { provider: "deepseek" }, keys: {} },
+      "other-secret",
+    );
+    remote.files.set("/dav/PaperDesk/v1/config-bundle.enc.json", Buffer.from(JSON.stringify(badEnvelope)));
+    const rootC = path.join(base, "C"),
+      storeC = new Store(rootC),
+      syncC = new WebDAVSync({ root: rootC, store: storeC, safeStorage: makeSafe("DEV-C") });
+    try {
+      syncC.save({
+        enabled: true,
+        url: remote.url,
+        username: "test-user",
+        password: "synthetic-webdav-password",
+        remoteFolder: "PaperDesk",
+      });
+      const resC = await syncC.sync();
+      assert.equal(resC.configSync, "error");
+      assert.match(resC.configError, /无法使用当前 WebDAV 密码解密/);
+    } finally {
+      storeC.close();
+    }
+    // Configured Device B automatically heals by re-encrypting with current password
+    const healB = await syncB.sync();
+    assert.equal(healB.configSync, "reencrypted");
+  } finally {
+    storeA.close();
+    storeB.close();
     await remote.close();
     fs.rmSync(base, { recursive: true, force: true });
   }

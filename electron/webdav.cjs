@@ -8,6 +8,113 @@ const { atomicWrite, fileHash } = require("./core.cjs");
 const { pdfHash, fileProvenance, contentSignature } = require("./document-files.cjs");
 const digest = (value) =>
   crypto.createHash("sha256").update(value).digest("hex");
+const CONFIG_BUNDLE_AAD = Buffer.from("paperdesk-config-bundle-v1", "utf8");
+const CONFIG_AI_FIELDS = [
+  "provider",
+  "baseURL",
+  "deepseekBaseURL",
+  "deepseekReasoningEffort",
+  "deepseekAutoVision",
+  "mode",
+  "model",
+  "fastModel",
+  "visionEnabled",
+  "visionProvider",
+  "visionBaseURL",
+  "visionMode",
+  "visionModel",
+  "customInstructions",
+];
+const CONFIG_KEY_FILES = [
+  ["apiKey", "api-key.bin"],
+  ["deepseekApiKey", "deepseek-key.bin"],
+  ["visionApiKey", "vision-key.bin"],
+];
+const CONFIG_PREF_FIELDS = [
+  "autoEnrichMetadata",
+  "uiTheme",
+  "uiFontScale",
+  "uiSummaryMode",
+];
+const CONFIG_UPDATER_FIELDS = [
+  "autoCheck",
+  "autoDownload",
+  "useMirror",
+  "customMirror",
+];
+function configBundleSecret(username, password) {
+  return `${String(username || "")}\0${String(password || "")}\0paperdesk-config-v1`;
+}
+function encryptConfigBundle(payload, secret) {
+  if (!secret || typeof secret !== "string") throw Error("缺少配置加密密钥");
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const key = crypto.scryptSync(secret, salt, 32, { N: 16384, r: 8, p: 1 });
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(CONFIG_BUNDLE_AAD);
+  const plaintext = Buffer.from(JSON.stringify(payload), "utf8");
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return {
+    version: 1,
+    format: "paperdesk-config-bundle",
+    cipher: "aes-256-gcm",
+    kdf: "scrypt",
+    kdfParams: { N: 16384, r: 8, p: 1 },
+    updatedAt: Number(payload.updatedAt) || Date.now(),
+    salt: salt.toString("base64"),
+    iv: iv.toString("base64"),
+    tag: tag.toString("base64"),
+    ciphertext: ciphertext.toString("base64"),
+  };
+}
+function decryptConfigBundle(envelope, secret) {
+  if (
+    !envelope ||
+    typeof envelope !== "object" ||
+    envelope.version !== 1 ||
+    envelope.format !== "paperdesk-config-bundle" ||
+    envelope.cipher !== "aes-256-gcm" ||
+    envelope.kdf !== "scrypt" ||
+    typeof envelope.salt !== "string" ||
+    typeof envelope.iv !== "string" ||
+    typeof envelope.tag !== "string" ||
+    typeof envelope.ciphertext !== "string"
+  ) {
+    throw Error("远端配置包格式无效");
+  }
+  const salt = Buffer.from(envelope.salt, "base64");
+  const iv = Buffer.from(envelope.iv, "base64");
+  const tag = Buffer.from(envelope.tag, "base64");
+  const ciphertext = Buffer.from(envelope.ciphertext, "base64");
+  const params = envelope.kdfParams || {};
+  const N = Number(params.N) || 16384;
+  const r = Number(params.r) || 8;
+  const p = Number(params.p) || 1;
+  if (
+    salt.length < 8 ||
+    iv.length !== 12 ||
+    tag.length !== 16 ||
+    N > 65536 ||
+    r > 16 ||
+    p > 4
+  ) {
+    throw Error("远端配置包加密参数无效");
+  }
+  const key = crypto.scryptSync(secret, salt, 32, { N, r, p });
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAAD(CONFIG_BUNDLE_AAD);
+  decipher.setAuthTag(tag);
+  const plaintext = Buffer.concat([
+    decipher.update(ciphertext),
+    decipher.final(),
+  ]).toString("utf8");
+  const parsed = JSON.parse(plaintext);
+  if (!parsed || typeof parsed !== "object" || parsed.version !== 1) {
+    throw Error("远端配置包内容无效");
+  }
+  return parsed;
+}
 const validHash = (h) => typeof h === "string" && /^[a-f0-9]{64}$/.test(h);
 const validFile = (f) =>
   typeof f === "string" &&
@@ -123,6 +230,7 @@ class WebDAVSync {
       remoteFolder: "PaperDesk",
       automatic: false,
       intervalMinutes: 30,
+      syncConfig: true,
       ...(this.store.prefs().webdav || {}),
       hasPassword: fs.existsSync(
         path.join(this.root, "credentials", "webdav.bin"),
@@ -164,10 +272,12 @@ class WebDAVSync {
       "remoteFolder",
       "automatic",
       "intervalMinutes",
+      "syncConfig",
     ])
       if (k in value) cfg[k] = value[k];
     cfg.enabled = !!cfg.enabled;
     cfg.automatic = !!cfg.automatic;
+    cfg.syncConfig = cfg.syncConfig !== false;
     cfg.intervalMinutes = Math.min(
       120,
       Math.max(2, Number(cfg.intervalMinutes) || 30),
@@ -223,6 +333,232 @@ class WebDAVSync {
             }
           : {},
     };
+  }
+  webdavPassword() {
+    const c = this.config();
+    if (!c.hasPassword) return "";
+    try {
+      return this.safe.decryptString(
+        fs.readFileSync(path.join(this.root, "credentials", "webdav.bin")),
+      );
+    } catch {
+      return "";
+    }
+  }
+  collectLocalConfigBundle() {
+    const prefs = this.store.prefs();
+    const rawAi = prefs.ai && typeof prefs.ai === "object" ? prefs.ai : {};
+    const ai = {};
+    for (const k of CONFIG_AI_FIELDS) {
+      if (rawAi[k] !== undefined) ai[k] = rawAi[k];
+    }
+    const keys = {};
+    for (const [prop, filename] of CONFIG_KEY_FILES) {
+      const file = path.join(this.root, "credentials", filename);
+      if (!fs.existsSync(file)) continue;
+      try {
+        const val = this.safe.decryptString(fs.readFileSync(file));
+        if (typeof val === "string" && val.trim()) keys[prop] = val.trim();
+      } catch {}
+    }
+    const portablePrefs = {};
+    for (const k of CONFIG_PREF_FIELDS) {
+      if (prefs[k] !== undefined) portablePrefs[k] = prefs[k];
+    }
+    const updater = {};
+    if (prefs.updater && typeof prefs.updater === "object") {
+      for (const k of CONFIG_UPDATER_FIELDS) {
+        if (prefs.updater[k] !== undefined) updater[k] = prefs.updater[k];
+      }
+    }
+    const hasAi = Boolean(
+      Object.keys(keys).length > 0 ||
+        ai.model ||
+        ai.fastModel ||
+        ai.visionModel ||
+        ai.customInstructions ||
+        (ai.provider && ai.provider !== "chatgpt"),
+    );
+    const hasPortable = Boolean(
+      hasAi ||
+        Object.keys(portablePrefs).length > 0 ||
+        Object.keys(updater).length > 0,
+    );
+    const updatedAt = Number(prefs.configUpdatedAt) || 0;
+    const payload = {
+      version: 1,
+      updatedAt,
+      ai,
+      keys,
+      prefs: portablePrefs,
+      updater,
+    };
+    const contentHash = digest(
+      JSON.stringify({ ai, keys, prefs: portablePrefs, updater }),
+    );
+    return { payload, hasLocal: hasPortable, hasKeys: Object.keys(keys).length > 0, contentHash };
+  }
+  applyRemoteConfigBundle(bundle) {
+    if (!bundle || typeof bundle !== "object") return false;
+    if (bundle.ai && typeof bundle.ai === "object") {
+      const nextAi = { ...(this.store.prefs().ai || {}) };
+      for (const k of CONFIG_AI_FIELDS) {
+        if (bundle.ai[k] !== undefined) nextAi[k] = bundle.ai[k];
+      }
+      if (!nextAi.provider || !["chatgpt", "deepseek", "api"].includes(nextAi.provider)) {
+        nextAi.provider = "chatgpt";
+      }
+      this.store.pref("ai", nextAi);
+    }
+    if (bundle.keys && typeof bundle.keys === "object") {
+      const hasAnyKey = CONFIG_KEY_FILES.some(
+        ([prop]) => typeof bundle.keys[prop] === "string" && bundle.keys[prop].trim(),
+      );
+      if (hasAnyKey) {
+        if (!this.safe?.isEncryptionAvailable?.()) {
+          throw Error("本机系统凭据加密不可用，无法写入同步的 API 密钥");
+        }
+        for (const [prop, filename] of CONFIG_KEY_FILES) {
+          const val = bundle.keys[prop];
+          if (typeof val === "string" && val.trim()) {
+            atomicWrite(
+              path.join(this.root, "credentials", filename),
+              this.safe.encryptString(val.trim()),
+            );
+          }
+        }
+      }
+    }
+    if (bundle.prefs && typeof bundle.prefs === "object") {
+      if ("autoEnrichMetadata" in bundle.prefs) {
+        this.store.pref("autoEnrichMetadata", !!bundle.prefs.autoEnrichMetadata);
+      }
+      if (["light", "dark", "auto"].includes(bundle.prefs.uiTheme)) {
+        this.store.pref("uiTheme", bundle.prefs.uiTheme);
+      }
+      if (["1", "1.12", "1.25"].includes(String(bundle.prefs.uiFontScale))) {
+        this.store.pref("uiFontScale", String(bundle.prefs.uiFontScale));
+      }
+      if (["compact", "detailed"].includes(bundle.prefs.uiSummaryMode)) {
+        this.store.pref("uiSummaryMode", bundle.prefs.uiSummaryMode);
+      }
+    }
+    if (bundle.updater && typeof bundle.updater === "object") {
+      const prevUp = this.store.prefs().updater || {};
+      const nextUp = { ...prevUp };
+      if ("autoCheck" in bundle.updater) nextUp.autoCheck = bundle.updater.autoCheck !== false;
+      if ("autoDownload" in bundle.updater) nextUp.autoDownload = !!bundle.updater.autoDownload;
+      if ("useMirror" in bundle.updater) nextUp.useMirror = bundle.updater.useMirror !== false;
+      if (typeof bundle.updater.customMirror === "string") {
+        nextUp.customMirror = bundle.updater.customMirror.trim();
+      }
+      this.store.pref("updater", nextUp);
+    }
+    const ts = Number(bundle.updatedAt) || Date.now();
+    this.store.pref("configUpdatedAt", ts);
+    return true;
+  }
+  async syncConfigBundle() {
+    const c = this.config();
+    if (c.syncConfig === false) return { action: "disabled" };
+    const password = this.webdavPassword();
+    if (!password) {
+      return {
+        action: "skipped",
+        error: "未设置 WebDAV 应用密码，已跳过加密配置包同步",
+      };
+    }
+    const secret = configBundleSecret(c.username, password);
+    const local = this.collectLocalConfigBundle();
+    const bundleUrl = this.url("config-bundle.enc.json");
+    let remoteEnvelope = null;
+    const getRes = await this.request(bundleUrl);
+    if (getRes.status === 200) {
+      try {
+        remoteEnvelope = JSON.parse(await getRes.text());
+      } catch {
+        remoteEnvelope = null;
+      }
+    } else if (getRes.status === 404) {
+      await getRes.body?.cancel().catch(() => {});
+    } else {
+      await getRes.body?.cancel().catch(() => {});
+      return {
+        action: "error",
+        error: `读取远端配置包失败（HTTP ${getRes.status}）`,
+      };
+    }
+    const uploadLocal = async (actionLabel) => {
+      const ts = Math.max(
+        Date.now(),
+        Number(local.payload.updatedAt) || 0,
+        (Number(remoteEnvelope?.updatedAt) || 0) + 1,
+      );
+      const nextPayload = { ...local.payload, updatedAt: ts };
+      const envelope = encryptConfigBundle(nextPayload, secret);
+      const putRes = await this.request(bundleUrl, {
+        method: "PUT",
+        body: JSON.stringify(envelope),
+        headers: { "Content-Type": "application/json" },
+      });
+      await putRes.body?.cancel().catch(() => {});
+      if (![200, 201, 204].includes(putRes.status)) {
+        return {
+          action: "error",
+          error: `上传加密配置包失败（HTTP ${putRes.status}）`,
+        };
+      }
+      this.store.pref("configUpdatedAt", ts);
+      return { action: actionLabel };
+    };
+
+    if (!remoteEnvelope) {
+      if (!local.hasLocal) return { action: "skipped" };
+      return uploadLocal("uploaded");
+    }
+
+    let remoteBundle = null;
+    try {
+      remoteBundle = decryptConfigBundle(remoteEnvelope, secret);
+    } catch {
+      if (local.hasLocal) {
+        // WebDAV password was likely rotated; re-encrypt local config with the current password.
+        return uploadLocal("reencrypted");
+      }
+      return {
+        action: "error",
+        error:
+          "远端加密配置包无法使用当前 WebDAV 密码解密（若曾修改过应用密码，请在原设备同步一次以自动重新加密）",
+      };
+    }
+
+    const remoteHash = digest(
+      JSON.stringify({
+        ai: remoteBundle.ai || {},
+        keys: remoteBundle.keys || {},
+        prefs: remoteBundle.prefs || {},
+        updater: remoteBundle.updater || {},
+      }),
+    );
+    const remoteTs = Number(remoteBundle.updatedAt) || Number(remoteEnvelope.updatedAt) || 0;
+    const localTs = Number(local.payload.updatedAt) || 0;
+    if (remoteHash === local.contentHash) {
+      if (remoteTs > localTs) this.store.pref("configUpdatedAt", remoteTs);
+      return { action: "unchanged" };
+    }
+    const remoteHasKeys = Boolean(
+      remoteBundle.keys &&
+        Object.values(remoteBundle.keys).some((v) => typeof v === "string" && v.trim()),
+    );
+    if (!local.hasLocal || (localTs === 0 && !local.hasKeys && remoteHasKeys) || remoteTs > localTs) {
+      this.applyRemoteConfigBundle({ ...remoteBundle, updatedAt: remoteTs || Date.now() });
+      this.onStatus({ type: "configSynced", action: "downloaded" });
+      return { action: "downloaded" };
+    }
+    if (local.hasLocal && (localTs > remoteTs || (local.hasKeys && !remoteHasKeys))) {
+      return uploadLocal("uploaded");
+    }
+    return { action: "unchanged" };
   }
   url(relative = "") {
     const { c } = this.credentials();
@@ -1084,6 +1420,16 @@ class WebDAVSync {
       this.state = this.loadState();
       await this.ensureDirectories();
       try {
+        this.publish({ stage: "同步 AI 模型与加密配置", current: "" });
+        const cfgSync = await this.syncConfigBundle();
+        result.configSync = cfgSync.action;
+        if (cfgSync.error) result.configError = cfgSync.error;
+      } catch (ce) {
+        if (this.controller.signal.aborted) throw ce;
+        result.configSync = "error";
+        result.configError = ce.message || "加密配置同步失败";
+      }
+      try {
         const objSizes = await this.journal.directory("objects/", { withSizes: true });
         this.remoteObjectSizes = objSizes;
         this.remoteObjects = new Set(objSizes.keys());
@@ -1289,12 +1635,16 @@ class WebDAVSync {
       this.store.pref("lastWebdavSync", lastSync);
       this.publish({
         status: "done",
-        stage: result.writingError ? "文献已同步（写作同步异常）" : "同步完成",
+        stage: result.writingError
+          ? "文献已同步（写作同步异常）"
+          : result.configError
+            ? "文献已同步（配置同步提示）"
+            : "同步完成",
         syncUnit: "",
         completed: keys.length,
         total: keys.length,
         current: "",
-        error: result.writingError || "",
+        error: result.writingError || result.configError || "",
         result,
       });
       return result;
@@ -1585,4 +1935,4 @@ class WebDAVSync {
     return shouldSync ? this.sync() : { resolvedLocally: true };
   }
 }
-module.exports = { WebDAVSync, publicDocument };
+module.exports = { WebDAVSync, publicDocument, encryptConfigBundle, decryptConfigBundle };

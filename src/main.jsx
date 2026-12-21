@@ -283,6 +283,23 @@ function App() {
       return undefined;
     }
   };
+  const applySyncedUiPrefs = (prefs, { force = false } = {}) => {
+    if (!prefs || typeof prefs !== "object") return;
+    try {
+      if (prefs.uiTheme && (force || !localStorage.getItem("paperdesk-theme"))) {
+        localStorage.setItem("paperdesk-theme", prefs.uiTheme);
+        window.dispatchEvent(new Event("paperdesk-theme-change"));
+      }
+      if (prefs.uiFontScale && (force || !localStorage.getItem("paperdesk-font-scale"))) {
+        localStorage.setItem("paperdesk-font-scale", String(prefs.uiFontScale));
+        window.dispatchEvent(new Event("paperdesk-font-change"));
+      }
+      if (prefs.uiSummaryMode && (force || !localStorage.getItem("paperdesk-summary-mode"))) {
+        localStorage.setItem("paperdesk-summary-mode", prefs.uiSummaryMode);
+        window.dispatchEvent(new Event("paperdesk-summary-mode-change"));
+      }
+    } catch {}
+  };
   const refresh = async () => {
     const revision = ++refreshSequence.current;
     const [b, l] = await Promise.all([
@@ -294,6 +311,7 @@ function App() {
     setStats(b.stats);
     setItems(l.items);
     setTotal(l.total);
+    applySyncedUiPrefs(b.prefs, { force: false });
   };
   const select = async (id) =>
     execute(async () => {
@@ -334,6 +352,12 @@ function App() {
         refreshDoc();
       }
       if (e.type === "syncStatus" && e.status === "done") refreshDoc();
+      if (e.type === "configSynced") {
+        applySyncedUiPrefs(e.prefs, { force: true });
+        if (e.updater) setUpdateState(e.updater);
+        refresh();
+        notify("已从 WebDAV 同步 AI 模型、加密密钥与界面偏好，立即可用");
+      }
       if (e.type === "analysisCheckpoint" && e.id === selected.current)
         refreshDoc();
       if (e.type === "session")
@@ -3260,6 +3284,14 @@ function SettingsModal({ boot, initialTab = "ai", onClose, onOpenDuplicates, exe
     () =>
       api.onEvent((e) => {
         if (e.type === "session") setSession(e.session);
+        if (e.type === "configSynced" && e.ai) {
+          setConfig({
+            ...e.ai,
+            apiKey: "",
+            deepseekApiKey: "",
+            visionApiKey: "",
+          });
+        }
       }),
     [],
   );
@@ -4017,6 +4049,10 @@ function UpdaterPanel({ boot, execute, notify }) {
     }).catch(() => {});
     return api.onEvent((e) => {
       if (e.type === "updateStatus" && e.state) setSt(e.state);
+      if (e.type === "configSynced" && e.updater) {
+        setSt(e.updater);
+        setMirrorInput(e.updater.customMirror || "");
+      }
     });
   }, []);
   const busy = ["checking", "downloading", "verifying", "extracting"].includes(st?.status);

@@ -141,6 +141,7 @@ class AI {
     };
     if (settings.provider === "deepseek") {
       writeKey("deepseek-key.bin", deepseekApiKey || apiKey);
+      if (deepseekApiKey && apiKey) writeKey("api-key.bin", apiKey);
     } else {
       writeKey("api-key.bin", apiKey);
       if (deepseekApiKey) writeKey("deepseek-key.bin", deepseekApiKey);
@@ -148,6 +149,8 @@ class AI {
     writeKey("vision-key.bin", visionApiKey);
 
     this.store.pref("ai", settings);
+    const prevTs = Number(this.store.prefs().configUpdatedAt) || 0;
+    this.store.pref("configUpdatedAt", Math.max(Date.now(), prevTs + 1));
     return this.config();
   }
   resetUsage() {

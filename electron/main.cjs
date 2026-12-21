@@ -659,8 +659,17 @@ async function start() {
     root,
     store,
     safeStorage,
-  clipboard,
     onStatus: (state) => {
+      if (state.type === "configSynced") {
+        emit({
+          type: "configSynced",
+          action: state.action,
+          ai: ai.config(),
+          prefs: store.prefs(),
+          updater: buildUpdaterSnapshot(),
+        });
+        return;
+      }
       emit(state);
       if (state.status === "done") emit({ type: "library" });
     },
@@ -1056,7 +1065,11 @@ async function start() {
       return enriched(id);
     },
     settings: () => ai.config(),
-    saveSettings: (config) => ai.save(config),
+    saveSettings: (config) => {
+      const saved = ai.save(config);
+      if (!webdav?.busy) schedulePush();
+      return saved;
+    },
     models: (target = "primary") => ai.models(target),
     resetAiUsage: () => ai.resetUsage(),
     testConnection: async (target = "primary") => {
@@ -1370,8 +1383,25 @@ async function start() {
     },
     lookupMetadata: (query) => lookupMetadata(query),
     setPreference: (key, value) => {
-      if (!["autoEnrichMetadata"].includes(key)) throw Error("不支持的偏好设置项");
-      store.pref(key, !!value);
+      if (key === "autoEnrichMetadata") {
+        store.pref(key, !!value);
+      } else if (key === "uiTheme") {
+        if (!["light", "dark", "auto"].includes(String(value))) throw Error("不支持的主题设置");
+        store.pref(key, String(value));
+      } else if (key === "uiFontScale") {
+        const s = String(value);
+        if (!["1", "1.12", "1.25"].includes(s)) throw Error("不支持的字号设置");
+        store.pref(key, s);
+      } else if (key === "uiSummaryMode") {
+        const s = String(value);
+        if (!["compact", "detailed"].includes(s)) throw Error("不支持的解读模式设置");
+        store.pref(key, s);
+      } else {
+        throw Error("不支持的偏好设置项");
+      }
+      const prevTs = Number(store.prefs().configUpdatedAt) || 0;
+      store.pref("configUpdatedAt", Math.max(Date.now(), prevTs + 1));
+      if (!webdav?.busy) schedulePush();
       return store.prefs();
     },
     mergeDuplicates: (keepId, dropIds) => {
@@ -1466,6 +1496,9 @@ async function start() {
         customMirror: String(cfg.customMirror || "").trim(),
       };
       store.pref("updater", next);
+      const prevTs = Number(store.prefs().configUpdatedAt) || 0;
+      store.pref("configUpdatedAt", Math.max(Date.now(), prevTs + 1));
+      if (!webdav?.busy) schedulePush();
       emit({
         type: "updateStatus",
         state: buildUpdaterSnapshot(),

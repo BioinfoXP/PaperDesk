@@ -77,9 +77,7 @@ export function SyncSettings({ notify, onRefresh }) {
         启用文献库同步（可选）
       </label>
       <p className="field-hint">
-        同步原文、Figure
-        图片与对话、多级分类、阅读状态、笔记与解读；各设备分别配置 AI
-        账号。默认关闭，填好后先测试连接。
+        同步原文、Figure 图片与对话、多级分类、阅读状态、笔记、写作稿件，以及端到端 AES-256-GCM 加密打包的 AI 模型与密钥配置（使用当前 WebDAV 密码派生密钥，云端零明文，新设备同步即用）。默认关闭，填好后先测试连接。
       </p>
       {protocol && (
         <div className="sync-protocol-hint">
@@ -144,6 +142,16 @@ export function SyncSettings({ notify, onRefresh }) {
               setConfig((c) => ({ ...c, remoteFolder: e.target.value }))
             }
           />
+        </label>
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={config.syncConfig !== false}
+            onChange={(e) =>
+              setConfig((c) => ({ ...c, syncConfig: e.target.checked }))
+            }
+          />
+          同步 AI 模型、API 密钥与界面偏好（端到端加密，新设备同步即用）
         </label>
         <label className="checkbox-label">
           <input
@@ -231,6 +239,10 @@ export function SyncSettings({ notify, onRefresh }) {
               上传 {status.result.uploaded} · 接收 {status.result.downloaded}
               {status.result.merged > 0 ? ` · 自动合并 ${status.result.merged}` : ""} ·
               冲突 {status.result.conflicts}
+              {status.result.configSync === "downloaded" && <><br/>AI 与密钥配置：已从云端解密并应用（同步即用）</>}
+              {status.result.configSync === "uploaded" && <><br/>AI 与密钥配置：已端到端加密上传至 WebDAV</>}
+              {status.result.configSync === "reencrypted" && <><br/>AI 与密钥配置：已使用当前 WebDAV 密码重新加密上传</>}
+              {status.result.configError && <><br/>配置同步提示：{status.result.configError}</>}
               {status.result.writing&&<><br/>写作记录：上传版本 {status.result.writing.uploaded} · 接收 {status.result.writing.downloaded} · 冲突 {status.result.writing.conflicts}（在稿件历史中处理）</>}
               {status.result.writingError&&<><br/>写作同步提示：{status.result.writingError}</>}
               {status.result.changedDuringSync > 0

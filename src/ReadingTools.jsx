@@ -97,6 +97,7 @@ export function FontControls() {
           onChange={(e) => {
             localStorage.setItem("paperdesk-font-scale", e.target.value);
             window.dispatchEvent(new Event("paperdesk-font-change"));
+            api?.setPreference?.("uiFontScale", e.target.value).catch?.(() => {});
           }}
         >
           <option value="1">标准</option>
@@ -112,6 +113,7 @@ export function FontControls() {
           onChange={(e) => {
             localStorage.setItem("paperdesk-theme", e.target.value);
             window.dispatchEvent(new Event("paperdesk-theme-change"));
+            api?.setPreference?.("uiTheme", e.target.value).catch?.(() => {});
           }}
         >
           <option value="light">浅色</option>
@@ -159,6 +161,7 @@ function useSummaryMode() {
     localStorage.setItem("paperdesk-summary-mode", next);
     setMode(next);
     window.dispatchEvent(new Event("paperdesk-summary-mode-change"));
+    api?.setPreference?.("uiSummaryMode", next).catch?.(() => {});
   };
   return [mode, update];
 }
