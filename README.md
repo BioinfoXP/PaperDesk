@@ -9,17 +9,17 @@
 *Local-First 科研文献管理 · 结论前置逐图精读 · PDF 悬浮划词翻译与四色荧光笔 · 单图/跨文献 AI 问答 · 独立学术写作工作台*
 
 <p>
-  <a href="https://github.com/BioinfoXP/PaperDesk"><img src="https://img.shields.io/badge/Version-0.8.0-007aff?style=flat-square" alt="Version" /></a>
+  <a href="https://github.com/BioinfoXP/PaperDesk"><img src="https://img.shields.io/badge/Version-0.8.1-007aff?style=flat-square" alt="Version" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-3a3a3c?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Stack-Electron%20%2B%20React%20%2B%20PyMuPDF-1c1c1e?style=flat-square" alt="Stack" />
   <img src="https://img.shields.io/badge/AI-DeepSeek%20V4%20%7C%20ChatGPT%20%7C%20OpenAI%20API-10b981?style=flat-square" alt="AI" />
-  <img src="https://img.shields.io/badge/Tests-123%20Passing-34c759?style=flat-square" alt="Tests" />
+  <img src="https://img.shields.io/badge/Tests-124%20Passing-34c759?style=flat-square" alt="Tests" />
   <img src="https://img.shields.io/badge/Privacy-Local--First-6366f1?style=flat-square" alt="Local-First" />
 </p>
 
 <p>
   <a href="https://github.com/BioinfoXP/PaperDesk/releases/latest">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E5%85%8D%E5%AE%89%E8%A3%85%E4%BE%BF%E6%90%BA%E7%89%88%20(v0.8.0)-007aff?style=for-the-badge" alt="下载 Windows x64 免安装便携版" />
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E5%85%8D%E5%AE%89%E8%A3%85%E4%BE%BF%E6%90%BA%E7%89%88%20(v0.8.1)-007aff?style=for-the-badge" alt="下载 Windows x64 免安装便携版" />
   </a>
 </p>
 
@@ -222,7 +222,7 @@ flowchart LR
 ## 🚀 快速开始与开发构建
 
 ### 1. 终端用户（Windows x64 免安装便携版）
-1. 前往 [**GitHub Releases**](https://github.com/BioinfoXP/PaperDesk/releases/latest) 下载 `PaperDesk-0.8.0-Windows-x64.zip` 并解压至任意具备读写权限的目录（请勿在压缩包预览中直接运行）。
+1. 前往 [**GitHub Releases**](https://github.com/BioinfoXP/PaperDesk/releases/latest) 下载最新版 `PaperDesk-*-Windows-x64.zip` 并解压至任意具备读写权限的目录（请勿在压缩包预览中直接运行）。
 2. 双击 `PaperDesk.exe` 即可启动，**无需安装 Python 或 Node.js**。
 3. 拖入 PDF / 文件夹，或在「设置 → 本地数据」开启 **Watch Folder 自动监控目录**；所有资料保存在程序旁的 `data/` 目录中。
 4. **内置无损升级**：在「设置 → 关于」支持自动或手动检查 GitHub 新版本、SHA-256 校验与一键在线升级，**升级过程仅更新程序文件，绝不触碰本机 `data/` 目录中的文献、笔记与密钥**。

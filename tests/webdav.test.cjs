@@ -529,3 +529,37 @@ test("connection test detects ignored If-Match; missing ETag plus unsupported li
     fs.rmSync(badRoot, { recursive: true, force: true });
   }
 });
+
+test("new device sync succeeds in journal mode even when an ancient ancestor commit returns HTTP 404", async () => {
+  const remote = await server({ etag: "none" }),
+    base = fs.mkdtempSync(path.join(os.tmpdir(), "paperdesk-newdev-404-")),
+    a = device(path.join(base, "a"), remote.url),
+    b = device(path.join(base, "b"), remote.url);
+  try {
+    const paper = await addPaper(path.join(base, "a"), a.store);
+    await a.sync.sync();
+    const firstCommitPath = [...remote.files.keys()].find((k) => k.includes("/commits/") && k.endsWith(".json"));
+    assert.ok(firstCommitPath);
+
+    // Device A makes a second edit so v2 supersedes v1 in journal history
+    a.store.update(paper.id, { note: "最新修订笔记 v2" });
+    await a.sync.sync();
+
+    // Simulate missing/pruned ancient commit v1 on the WebDAV server (returns HTTP 404)
+    remote.files.delete(firstCommitPath);
+    const journalCountBefore = [...remote.files.keys()].filter((k) => k.includes("/journal/")).length;
+
+    // Brand-new Device B (empty local cache) must NOT fail with HTTP 404!
+    const res = await b.sync.sync();
+    assert.equal(res.downloaded, 1);
+    assert.equal(b.sync.documents()[0].note, "最新修订笔记 v2");
+    // Empty new device should also not publish a redundant empty journal snapshot
+    const journalCountAfter = [...remote.files.keys()].filter((k) => k.includes("/journal/")).length;
+    assert.equal(journalCountAfter, journalCountBefore);
+  } finally {
+    a.store.close();
+    b.store.close();
+    await remote.close();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

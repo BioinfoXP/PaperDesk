@@ -428,13 +428,34 @@ class WebDAVSync {
       this.controller = null;
     }
   }
-  async json(url, allowMissing = false) {
-    const r = await this.request(url);
+  async json(url, allowMissing = false, { retry404 = false } = {}) {
+    const maxAttempts = retry404 ? 3 : 1;
+    let r;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0) {
+        this.controller?.signal.throwIfAborted();
+        await new Promise((res) => setTimeout(res, 350 * attempt));
+      }
+      r = await this.request(url);
+      if (r.status === 404 && attempt < maxAttempts - 1) {
+        await r.body?.cancel().catch(() => {});
+        continue;
+      }
+      break;
+    }
     if (r.status === 404 && allowMissing) {
       await r.body?.cancel();
       return null;
     }
-    if (!r.ok) throw Error(`WebDAV 读取失败（HTTP ${r.status}）`);
+    if (!r.ok) {
+      let hint = "";
+      try {
+        const p = decodeURIComponent(new URL(url).pathname);
+        const m = p.match(/\/v1\/(.+)$/);
+        if (m) hint = `：${m[1].length > 48 ? m[1].slice(0, 24) + "…" + m[1].slice(-18) : m[1]}`;
+      } catch {}
+      throw Error(`WebDAV 读取失败（HTTP ${r.status}${hint}）`);
+    }
     const text = await r.text();
     if (text.length > 16000000) throw Error("远端同步记录过大");
     try {
@@ -458,6 +479,7 @@ class WebDAVSync {
       (!!r && !strongETag(r.etag));
     if (compatibility) {
       if (!marker) await this.journal.activate();
+      else await this.journal.ensureDirectory();
       this.setCapability(
         "journal",
         "此目录使用追加版本日志，兼容缺少强 ETag 或条件写入的服务",
@@ -467,13 +489,20 @@ class WebDAVSync {
     this.publish({ protocol: "etag", compatibilityReason: "" });
     return { value, etag: r?.etag || null, protocol: "etag" };
   }
-  async commit(revision) {
+  async commit(revision, { allowMissing = false } = {}) {
     if (this.commits.has(revision)) return this.commits.get(revision);
     if (!validHash(revision)) throw Error("远端版本标识无效");
     const cached = this.journal.cached("commits", revision);
-    const c =
-      cached ||
-      (await this.json(this.url("commits/" + revision + ".json"))).value;
+    let c = cached;
+    if (!c) {
+      const fetched = await this.json(
+        this.url("commits/" + revision + ".json"),
+        allowMissing,
+        { retry404: true },
+      );
+      if (!fetched) return null;
+      c = fetched.value;
+    }
     if (
       digest(JSON.stringify(c)) !== revision ||
       c.version !== 1 ||
@@ -535,7 +564,8 @@ class WebDAVSync {
     if (old === revision) return true;
     if (seen.has(revision) || seen.size > 500) return false;
     seen.add(revision);
-    const c = await this.commit(revision);
+    const c = await this.commit(revision, { allowMissing: true });
+    if (!c) return false;
     for (const parent of c.parents)
       if (await this.ancestor(old, parent, seen)) return true;
     return false;
@@ -790,7 +820,8 @@ class WebDAVSync {
       const [rev, depth] = queueA.shift();
       if (ancestorsA.has(rev)) continue;
       ancestorsA.set(rev, depth);
-      const c = await this.commit(rev);
+      const c = await this.commit(rev, { allowMissing: true });
+      if (!c) continue;
       for (const p of c.parents || []) queueA.push([p, depth + 1]);
     }
     const seenB = new Set();
@@ -799,8 +830,9 @@ class WebDAVSync {
       const rev = queueB.shift();
       if (seenB.has(rev)) continue;
       seenB.add(rev);
-      if (ancestorsA.has(rev)) return this.commit(rev);
-      const c = await this.commit(rev);
+      if (ancestorsA.has(rev)) return this.commit(rev, { allowMissing: true });
+      const c = await this.commit(rev, { allowMissing: true });
+      if (!c) continue;
       for (const p of c.parents || []) queueB.push(p);
     }
     return null;
@@ -1030,12 +1062,19 @@ class WebDAVSync {
           pending: true,
         };
       }
-      {
+      const foldersMergedPreview = this.mergeFolders(remote.value.folders || {});
+      const foldersChanged =
+        JSON.stringify(foldersMergedPreview) !== JSON.stringify(remote.value.folders || {});
+      const hasRemoteIndex =
+        remote.protocol === "journal" ||
+        !!remote.etag ||
+        Object.keys(remote.value.documents || {}).length > 0;
+      if (Object.keys(created).length || foldersChanged || !hasRemoteIndex) {
         await this.publishHeads(created);
         for (const key of Object.keys(created))
           this.state.entries[key].pending = false;
+        remote = await this.manifest();
       }
-      remote = await this.manifest();
       const folders = this.mergeFolders(remote.value.folders || {});
       this.store.pref("folderRecords", folders);
       this.store.pref(

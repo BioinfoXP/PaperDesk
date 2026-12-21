@@ -53,7 +53,12 @@ jobs:
         run: ./scripts/package-worker.ps1
 
       - name: Package Electron Windows x64 portable app
-        run: node scripts/pack-portable.mjs
+        shell: pwsh
+        run: |
+          if (!(Test-Path "node_modules/electron/dist/electron.exe")) {
+            node node_modules/electron/install.js
+          }
+          node scripts/pack-portable.mjs
 
       - name: Assemble clean portable ZIP & SHA-256 checksum
         id: pkg

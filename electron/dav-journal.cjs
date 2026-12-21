@@ -189,7 +189,7 @@ class DavJournal {
     await r.body?.cancel();
     if (!r.ok && r.status !== 412)
       throw Error(`无法启用兼容同步模式（HTTP ${r.status}）`);
-    const marker = await this.sync.json(this.sync.url("sync-protocol.json"));
+    const marker = await this.sync.json(this.sync.url("sync-protocol.json"), false, { retry404: true });
     this.validateMarker(marker.value);
   }
   validateMarker(value) {
@@ -199,8 +199,9 @@ class DavJournal {
   async record(id) {
     let value = this.cached("journal", id);
     if (!value) {
-      value = (await this.sync.json(this.sync.url("journal/" + id + ".json")))
-        .value;
+      const fetched = await this.sync.json(this.sync.url("journal/" + id + ".json"), true, { retry404: true });
+      if (!fetched) return null;
+      value = fetched.value;
       if (hash(JSON.stringify(value)) !== id)
         throw Error("远端同步日志校验失败，本地资料保持不变");
       validateIndex(value);
@@ -214,6 +215,7 @@ class DavJournal {
       ),
       value = { version: 1, documents: {}, folders: { ...legacy.folders } };
     const merge = (index) => {
+      if (!index) return;
       for (const [key, heads] of Object.entries(index.documents))
         value.documents[key] = [
           ...new Set([...(value.documents[key] || []), ...heads]),
@@ -238,21 +240,32 @@ class DavJournal {
     for (const [key, candidates] of Object.entries(value.documents)) {
       const seen = new Set(),
         ancestors = new Set(),
+        missing = new Set(),
         queue = [...candidates];
       while (queue.length) {
         const revision = queue.pop();
         if (seen.has(revision)) continue;
         seen.add(revision);
         if (seen.size > 100000) throw Error("同步版本链过长，请整理同步历史");
-        const commit = await this.sync.commit(revision);
+        const commit = await this.sync.commit(revision, { allowMissing: true });
+        if (!commit) {
+          // Historical ancestor or orphaned commit missing on remote (404): stop walking this branch
+          // rather than blocking a new device from syncing valid current heads.
+          missing.add(revision);
+          continue;
+        }
         if (commit.key !== key) throw Error("同步日志引用了不匹配的文献版本");
         for (const parent of commit.parents) {
           ancestors.add(parent);
           if (!seen.has(parent)) queue.push(parent);
         }
       }
-      value.documents[key] = candidates.filter((r) => !ancestors.has(r)).sort();
-      if (value.documents[key].length > 100)
+      const heads = candidates
+        .filter((r) => !ancestors.has(r) && !missing.has(r))
+        .sort();
+      if (heads.length) value.documents[key] = heads;
+      else delete value.documents[key];
+      if (heads.length > 100)
         throw Error("同一篇文献存在过多冲突版本，请先处理冲突");
     }
     return { value, etag: null, protocol: "journal" };
@@ -277,7 +290,7 @@ class DavJournal {
       if (!r.ok && r.status !== 412)
         throw Error(`提交同步日志失败（HTTP ${r.status}）`);
     }
-    const stored = (await this.sync.json(url)).value;
+    const stored = (await this.sync.json(url, false, { retry404: true })).value;
     if (hash(JSON.stringify(stored)) !== id)
       throw Error("同步日志写入校验失败，已保留本地资料");
     this.cache("journal", id, stored);

@@ -739,6 +739,22 @@ select:focus {
 }
 
 /* macOS System Settings Modals, Chat & Writing Workbench */
+.modal-overlay,
+.modal-overlay *,
+.modal-backdrop,
+.modal-backdrop *,
+.modal,
+.management-modal,
+.cmd-palette-backdrop,
+.cmd-palette-backdrop *,
+.figure-chat,
+.paper-context-menu,
+.support-lightbox {
+  -webkit-app-region: no-drag !important;
+}
+.modal-overlay {
+  padding-top: 56px !important;
+}
 .modal-backdrop {
   background: rgba(0, 0, 0, 0.28) !important;
   backdrop-filter: blur(10px);
@@ -750,6 +766,7 @@ select:focus {
   border: 1px solid rgba(0, 0, 0, 0.1) !important;
   box-shadow: var(--mac-shadow-sheet) !important;
   background: #ffffff !important;
+  max-height: calc(100vh - 76px) !important;
   overflow: hidden;
 }
 .modal > header,

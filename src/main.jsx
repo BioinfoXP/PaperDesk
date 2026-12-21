@@ -3227,7 +3227,7 @@ function Modal({ title, subtitle, onClose, children, wide = false }) {
             <h2>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button className="icon-button" title="关闭" onClick={onClose}>
+          <button type="button" className="icon-button" title="关闭" aria-label="关闭弹窗" onClick={onClose}>
             <X size={21} />
           </button>
         </header>
