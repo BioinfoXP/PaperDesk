@@ -1,0 +1,23 @@
+PyMuPDF (fitz) License Notice
+=============================
+
+PaperDesk bundles PyMuPDF (https://github.com/pymupdf/PyMuPDF) inside the
+standalone PDF worker (`resources/pdf-worker/`).
+
+PyMuPDF is dual-licensed under the GNU Affero General Public License v3.0
+(AGPL-3.0) or an Artifex Commercial License.
+
+In accordance with GNU AGPL v3.0:
+1. Complete Corresponding Source for PaperDesk and `worker/pdf_worker.py` is
+   provided alongside this distribution in `PaperDesk-source.zip`.
+2. The full text of the GNU Affero General Public License version 3 (19 November
+   2007) is published by the Free Software Foundation at:
+   https://www.gnu.org/licenses/agpl-3.0.txt
+3. PyMuPDF upstream source code is available at:
+   https://github.com/pymupdf/PyMuPDF
+
+Key AGPL-3.0 Terms Summary (refer to the official license text for full terms):
+- You may copy, modify, and redistribute this component under AGPL-3.0 provided
+  that copyright notices, license notices, and corresponding source code remain
+  available to recipients (including network users if run as a network service).
+- This software is provided "AS IS", WITHOUT WARRANTY OF ANY KIND.

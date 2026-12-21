@@ -1,0 +1,115 @@
+.folder-tree-row {
+  position: relative;
+  padding-right: 25px;
+}
+.folder-actions-button {
+  position: absolute;
+  right: 4px;
+  top: 7px;
+  width: 25px;
+  height: 25px;
+  border-radius: 5px;
+  color: #819578;
+  background: #f1f5ef;
+  opacity: 0.55;
+  pointer-events: auto;
+  transition: opacity 0.12s;
+}
+.folder-tree-row:hover .folder-actions-button,
+.folder-tree-row:focus-within .folder-actions-button {
+  opacity: 1;
+  pointer-events: auto;
+}
+.folder-tree-row.active .folder-actions-button {
+  background: #dfeadd;
+}
+.folder-actions-button:hover {
+  background: #d8e5cf !important;
+  color: #396a44;
+}
+.folder-context-menu {
+  position: fixed;
+  z-index: 145;
+  width: 212px;
+  background: #fff;
+  border: 1px solid #d9e4d0;
+  border-radius: 11px;
+  padding: 7px;
+  box-shadow: 0 10px 38px #243c2b24;
+  outline: none;
+}
+.folder-menu-title {
+  font-size: calc(11px * var(--text-scale));
+  line-height: 1.5;
+  color: #9aaa90;
+  padding: 6px 8px 9px;
+  border-bottom: 1px solid #edf2e7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 4px;
+}
+.folder-context-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  min-height: 36px;
+  padding: 7px 9px;
+  text-align: left;
+  border-radius: 6px;
+  font-size: calc(13px * var(--text-scale));
+  color: #566f4b;
+}
+.folder-context-menu button:hover,
+.folder-context-menu button:focus {
+  background: #edf4e6;
+  color: #2e6644;
+  outline: none;
+}
+.folder-context-menu kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+  color: #9bad8e;
+}
+.rename-folder-form {
+  padding: 24px 26px;
+  overflow: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.rename-current-path {
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.8;
+  color: #899d78;
+  overflow-wrap: anywhere;
+}
+.rename-current-path span {
+  color: #637b52;
+}
+.rename-folder-form label {
+  font-size: calc(14px * var(--text-scale));
+  gap: 10px;
+  color: #627d50;
+}
+.rename-folder-form input {
+  font-size: calc(15px * var(--text-scale));
+  padding: 12px;
+  min-height: 44px;
+}
+.rename-folder-hint {
+  font-size: calc(12px * var(--text-scale));
+  line-height: 1.85;
+  color: #8b9e7a;
+  overflow-wrap: anywhere;
+}
+.rename-folder-form .editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin: 2px 0 0;
+}

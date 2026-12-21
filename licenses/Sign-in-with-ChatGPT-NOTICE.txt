@@ -1,0 +1,10 @@
+PaperDesk includes OpenAI Sign-in with ChatGPT DevKit source.
+Copyright 2026 OpenAI. Original repository:
+https://github.com/openai/sign-in-with-chatgpt-devkit
+
+PaperDesk modified vendor/siwc/responses.ts and vendor/siwc/types.ts on
+2026-10-31 to accept validated PNG image input with text for Figure reading.
+PaperDesk also modified responses.ts and errors.ts to distinguish pre-response
+transport failures, HTTP errors, and interrupted model output.
+These modifications are distributed under the original DevKit license.
+See Sign-in-with-ChatGPT-LICENSE.txt for the complete terms.

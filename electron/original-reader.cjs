@@ -1,0 +1,905 @@
+const fs = require("node:fs"),
+  path = require("node:path"),
+  { pathToFileURL } = require("node:url"),
+  { randomUUID, createHash } = require("node:crypto");
+const { verifiedOriginal } = require("./document-files.cjs");
+
+const VALID_COLORS = new Set(["yellow", "green", "blue", "red"]);
+const normMatch = (s) =>
+  String(s || "")
+    .replace(/([A-Za-z])-\s*\r?\n\s*([A-Za-z])/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+class OriginalReader {
+  constructor({
+    root,
+    store,
+    ai = null,
+    worker = null,
+    clipboard = null,
+    BrowserWindow,
+    Menu,
+    ipcMain,
+    owner,
+    onDocChanged = () => {},
+  }) {
+    Object.assign(this, {
+      root,
+      store,
+      ai,
+      worker,
+      clipboard,
+      BrowserWindow,
+      Menu,
+      owner,
+      onDocChanged,
+    });
+    this.windows = /* @__PURE__ */ new Map();
+    this.finders = /* @__PURE__ */ new Map();
+    this.popups = /* @__PURE__ */ new Map();
+    this.drawers = /* @__PURE__ */ new Map();
+    this.currentPages = /* @__PURE__ */ new Map();
+    this.translateJobs = /* @__PURE__ */ new Map();
+    this.verifiedCache = /* @__PURE__ */ new Map();
+
+    ipcMain.on("paperdesk:pdf-find", (event, value) => {
+      const entry = [...this.finders.entries()].find(
+        ([, w]) =>
+          !w.isDestroyed() &&
+          w.webContents === event.sender &&
+          event.senderFrame === w.webContents.mainFrame,
+      );
+      if (!entry || !value || typeof value !== "object") return;
+      const [id, finder] = entry,
+        reader = this.windows.get(id);
+      if (!reader || reader.isDestroyed()) return;
+      if (value.close) {
+        reader.webContents.stopFindInPage("clearSelection");
+        finder.destroy();
+        reader.focus();
+        return;
+      }
+      if (typeof value.query !== "string" || value.query.length > 200) return;
+      if (!value.query) {
+        reader.webContents.stopFindInPage("clearSelection");
+        return;
+      }
+      reader.webContents.findInPage(value.query, {
+        forward: value.forward !== false,
+        findNext: !value.next,
+      });
+    });
+
+    const resolvePopup = (event) => {
+      const entry = [...this.popups.entries()].find(
+        ([, w]) =>
+          !w.isDestroyed() &&
+          w.webContents === event.sender &&
+          event.senderFrame === w.webContents.mainFrame,
+      );
+      if (!entry) throw Error("无效的弹窗来源");
+      return { id: entry[0], popup: entry[1] };
+    };
+
+    ipcMain.on("paperdesk:pdf-assist-close", (event) => {
+      const entry = [...this.popups.entries()].find(
+        ([, w]) =>
+          !w.isDestroyed() &&
+          w.webContents === event.sender &&
+          event.senderFrame === w.webContents.mainFrame,
+      );
+      if (!entry) return;
+      const [id, popup] = entry;
+      this.cancelTranslate(id);
+      popup.destroy();
+      const reader = this.windows.get(id);
+      if (reader && !reader.isDestroyed()) reader.focus();
+    });
+
+    ipcMain.on("paperdesk:pdf-assist-resize", (event, size) => {
+      const entry = [...this.popups.entries()].find(
+        ([, w]) =>
+          !w.isDestroyed() &&
+          w.webContents === event.sender &&
+          event.senderFrame === w.webContents.mainFrame,
+      );
+      if (!entry || !size || typeof size !== "object") return;
+      const [id, popup] = entry;
+      const reader = this.windows.get(id);
+      const w = Math.max(260, Math.min(460, Math.round(Number(size.width) || 310)));
+      const h = Math.max(46, Math.min(380, Math.round(Number(size.height) || 48)));
+      const pb = popup.getBounds();
+      let x = pb.x,
+        y = pb.y;
+      if (reader && !reader.isDestroyed()) {
+        const rb = reader.getBounds();
+        if (x + w > rb.x + rb.width - 12) x = Math.max(rb.x + 12, rb.x + rb.width - w - 12);
+        if (y + h > rb.y + rb.height - 12) y = Math.max(rb.y + 44, rb.y + rb.height - h - 12);
+      }
+      popup.setBounds({ x, y, width: w, height: h });
+    });
+
+    ipcMain.handle("paperdesk:pdf-assist-init", async (event) => {
+      const { id } = resolvePopup(event);
+      return {
+        modelLabel: this.activeModelLabel(),
+        theme: await this.currentTheme(),
+      };
+    });
+
+    ipcMain.handle("paperdesk:pdf-assist-copy", (event, text) => {
+      resolvePopup(event);
+      if (typeof text !== "string" || text.length > 500000)
+        throw Error("复制内容无效");
+      this.clipboard?.writeText(text);
+      return true;
+    });
+
+    ipcMain.handle("paperdesk:pdf-assist-cancel", (event) => {
+      const { id } = resolvePopup(event);
+      this.cancelTranslate(id);
+      return true;
+    });
+
+    ipcMain.handle("paperdesk:pdf-assist-translate", async (event, payload) => {
+      const { id, popup } = resolvePopup(event);
+      return this.startTranslate(id, popup, payload);
+    });
+
+    ipcMain.handle("paperdesk:pdf-assist-highlight", async (event, payload) => {
+      const { id } = resolvePopup(event);
+      return this.addHighlightAndRefresh(id, payload);
+    });
+
+    const resolveDrawer = (event) => {
+      const entry = [...this.drawers.entries()].find(
+        ([, w]) =>
+          !w.isDestroyed() &&
+          w.webContents === event.sender &&
+          event.senderFrame === w.webContents.mainFrame,
+      );
+      if (!entry) throw Error("无效的标注抽屉来源");
+      return { id: entry[0], drawer: entry[1] };
+    };
+    ipcMain.on("paperdesk:pdf-drawer-close", (event) => {
+      const entry = [...this.drawers.entries()].find(
+        ([, w]) =>
+          !w.isDestroyed() &&
+          w.webContents === event.sender &&
+          event.senderFrame === w.webContents.mainFrame,
+      );
+      if (entry) entry[1].destroy();
+    });
+    ipcMain.handle("paperdesk:pdf-drawer-list", async (event) => {
+      const { id } = resolveDrawer(event);
+      return {
+        annotations: this.annotations(id),
+        theme: await this.currentTheme(),
+      };
+    });
+    ipcMain.handle("paperdesk:pdf-drawer-jump", async (event, page) => {
+      const { id } = resolveDrawer(event);
+      const p = Math.max(1, Math.floor(Number(page) || 1));
+      this.rememberPage(id, p);
+      await this.reloadReaderPdf(id, p);
+      return true;
+    });
+    ipcMain.handle("paperdesk:pdf-drawer-delete", async (event, annId) => {
+      const { id } = resolveDrawer(event);
+      const list = this.deleteAnnotation(id, annId);
+      await this.reloadReaderPdf(id, this.currentPages.get(id) || 1);
+      this.syncDrawer(id);
+      return list;
+    });
+    ipcMain.handle("paperdesk:pdf-drawer-copy", (event, text) => {
+      resolveDrawer(event);
+      if (typeof text !== "string" || text.length > 500000)
+        throw Error("复制内容无效");
+      this.clipboard?.writeText(text);
+      return true;
+    });
+  }
+
+  rememberPage(id, page) {
+    const p = Math.max(1, Math.floor(Number(page) || 1));
+    this.currentPages.set(id, p);
+    try {
+      this.store.setLastPdfPage?.(id, p);
+    } catch {}
+  }
+
+  syncDrawer(id) {
+    const drawer = this.drawers.get(id);
+    if (drawer && !drawer.isDestroyed()) {
+      drawer.webContents.send("paperdesk:pdf-drawer-update", {
+        annotations: this.annotations(id),
+      });
+    }
+  }
+
+  async toggleDrawer(id) {
+    const reader = this.windows.get(id);
+    if (!reader || reader.isDestroyed()) return null;
+    const existing = this.drawers.get(id);
+    if (existing && !existing.isDestroyed()) {
+      existing.destroy();
+      return null;
+    }
+    const theme = await this.currentTheme();
+    const rb = reader.getBounds();
+    const width = 340;
+    const height = Math.max(360, rb.height - 64);
+    const drawer = new this.BrowserWindow({
+      parent: reader,
+      width,
+      height,
+      x: rb.x + rb.width - width - 8,
+      y: rb.y + 52,
+      frame: false,
+      resizable: true,
+      show: false,
+      skipTaskbar: true,
+      hasShadow: true,
+      backgroundColor: theme === "dark" ? "#1c1c1e" : "#fafafc",
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        preload: path.join(__dirname, "pdf-drawer-preload.cjs"),
+      },
+    });
+    this.drawers.set(id, drawer);
+    const syncPos = () => {
+      if (!drawer.isDestroyed() && !reader.isDestroyed()) {
+        const b = reader.getBounds();
+        const db = drawer.getBounds();
+        drawer.setBounds({
+          x: b.x + b.width - db.width - 8,
+          y: b.y + 52,
+          width: db.width,
+          height: Math.max(320, b.height - 64),
+        });
+      }
+    };
+    reader.on("move", syncPos);
+    reader.on("resize", syncPos);
+    drawer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    drawer.webContents.on("will-navigate", (e) => e.preventDefault());
+    drawer.on("closed", () => {
+      this.drawers.delete(id);
+      reader.removeListener("move", syncPos);
+      reader.removeListener("resize", syncPos);
+    });
+    await drawer.loadFile(path.join(__dirname, "pdf-drawer.html"));
+    drawer.show();
+    return drawer;
+  }
+
+  async currentTheme() {
+    try {
+      const mainWin = this.owner?.();
+      if (mainWin && !mainWin.isDestroyed()) {
+        return await mainWin.webContents.executeJavaScript(
+          'document.documentElement.dataset.theme || "light"',
+        );
+      }
+    } catch {}
+    return "light";
+  }
+
+  activeModelLabel() {
+    if (!this.ai) return "未配置 AI 模型";
+    const c = this.ai.config();
+    if (c.provider === "deepseek") {
+      return c.hasDeepseekKey
+        ? `DeepSeek · ${c.model || "deepseek-flash"}`
+        : "DeepSeek（未填 Key）";
+    }
+    if (c.provider === "chatgpt") {
+      return c.model ? `ChatGPT · ${c.model}` : "ChatGPT";
+    }
+    return c.model ? c.model : "未配置模型";
+  }
+
+  readPages(id) {
+    try {
+      const p = path.join(this.root, "library", id, "extracted.json");
+      return JSON.parse(fs.readFileSync(p, "utf8")).pages || [];
+    } catch {
+      return [];
+    }
+  }
+
+  detectPage(id, quote) {
+    const clean = normMatch(quote);
+    if (clean.length < 12) return this.currentPages.get(id) || 1;
+    const pages = this.readPages(id);
+    const probes = [clean.slice(0, 80), clean.slice(0, 40), clean.slice(-60)].filter(
+      (x) => x.length >= 12,
+    );
+    for (const probe of probes) {
+      for (const page of pages) {
+        if (normMatch(page.text).includes(probe)) return page.page;
+      }
+    }
+    return this.currentPages.get(id) || 1;
+  }
+
+  annotations(id) {
+    const doc = this.store.get(id);
+    return Array.isArray(doc.annotations) ? doc.annotations : [];
+  }
+
+  saveAnnotation(id, payload = {}) {
+    const doc = this.store.get(id);
+    const quote = String(payload.quote || "").trim().slice(0, 8000);
+    if (!quote) throw Error("标注原文不能为空");
+    const color = VALID_COLORS.has(payload.color) ? payload.color : "yellow";
+    const page =
+      Number.isInteger(Number(payload.page)) && Number(payload.page) >= 1
+        ? Math.min(doc.pageCount || 9999, Number(payload.page))
+        : this.detectPage(id, quote);
+    const list = Array.isArray(doc.annotations) ? [...doc.annotations] : [];
+    const now = new Date().toISOString();
+    const existingIdx = payload.id
+      ? list.findIndex((a) => a.id === payload.id)
+      : -1;
+    const entry = {
+      id: existingIdx >= 0 ? list[existingIdx].id : randomUUID(),
+      quote,
+      translation: String(payload.translation || "").trim().slice(0, 12000),
+      comment: String(payload.comment || "").trim().slice(0, 8000),
+      color,
+      page,
+      createdAt: existingIdx >= 0 ? list[existingIdx].createdAt || now : now,
+      updatedAt: now,
+    };
+    if (existingIdx >= 0) list[existingIdx] = entry;
+    else list.unshift(entry);
+    doc.annotations = list;
+    this.store.put(doc);
+    this.rememberPage(id, page);
+    this.syncDrawer(id);
+    this.onDocChanged(id);
+    return list;
+  }
+
+  deleteAnnotation(id, annotationId) {
+    const doc = this.store.get(id);
+    const list = (Array.isArray(doc.annotations) ? doc.annotations : []).filter(
+      (a) => a.id !== annotationId,
+    );
+    doc.annotations = list;
+    this.store.put(doc);
+    this.syncDrawer(id);
+    this.onDocChanged(id);
+    return list;
+  }
+
+  appendToNote(id, { quote = "", translation = "", comment = "", page = null } = {}) {
+    const doc = this.store.get(id);
+    const parts = [];
+    if (page) parts.push(`【PDF 原文第 ${page} 页】`);
+    if (quote.trim()) parts.push(`> ${quote.trim()}`);
+    if (translation.trim()) parts.push(`译文/解读：${translation.trim()}`);
+    if (comment.trim()) parts.push(`批注：${comment.trim()}`);
+    if (!parts.length) throw Error("没有可写入的内容");
+    doc.note = [doc.note?.trim(), parts.join("\n")].filter(Boolean).join("\n\n");
+    this.store.put(doc);
+    this.onDocChanged(id);
+    return true;
+  }
+
+  annotatedPath(id) {
+    return path.join(this.root, "library", id, "annotated.pdf");
+  }
+
+  annotatedSigPath(id) {
+    return path.join(this.root, "library", id, "annotated.sig");
+  }
+
+  async fastVerifiedOriginal(doc) {
+    const file = path.join(this.root, "library", doc.id, "original.pdf");
+    try {
+      const st = fs.statSync(file);
+      const cached = this.verifiedCache.get(doc.id);
+      if (
+        cached &&
+        cached.hash === doc.hash &&
+        cached.size === st.size &&
+        cached.mtimeMs === st.mtimeMs
+      ) {
+        return file;
+      }
+      const verified = await verifiedOriginal(this.root, doc);
+      const st2 = fs.statSync(verified);
+      this.verifiedCache.set(doc.id, {
+        hash: doc.hash,
+        size: st2.size,
+        mtimeMs: st2.mtimeMs,
+      });
+      return verified;
+    } catch {
+      this.verifiedCache.delete(doc.id);
+      return verifiedOriginal(this.root, doc);
+    }
+  }
+
+  async renderAnnotatedPdf(id) {
+    const doc = this.store.get(id);
+    const src = await this.fastVerifiedOriginal(doc);
+    const list = this.annotations(id);
+    const out = this.annotatedPath(id);
+    const sigFile = this.annotatedSigPath(id);
+    if (!list.length || !this.worker) {
+      try { fs.rmSync(out, { force: true }); } catch {}
+      try { fs.rmSync(sigFile, { force: true }); } catch {}
+      return { file: src, annotated: false };
+    }
+    const payload = list.map((a) => ({
+      quote: a.quote,
+      page: a.page || 1,
+      color: a.color || "yellow",
+      comment: a.comment || "",
+    }));
+    const st = fs.statSync(src);
+    const sig = createHash("sha256")
+      .update(JSON.stringify([st.size, st.mtimeMs, payload]))
+      .digest("hex");
+    try {
+      if (fs.existsSync(out) && fs.readFileSync(sigFile, "utf8").trim() === sig) {
+        return { file: out, annotated: true };
+      }
+    } catch {}
+    await this.worker({
+      op: "highlight",
+      path: src,
+      out,
+      annotations: payload,
+    });
+    try { fs.writeFileSync(sigFile, sig, "utf8"); } catch {}
+    return { file: out, annotated: true };
+  }
+
+  async reloadReaderPdf(id, page) {
+    const reader = this.windows.get(id);
+    if (!reader || reader.isDestroyed()) return;
+    const { file, annotated } = await this.renderAnnotatedPdf(id);
+    const p = page || this.currentPages.get(id) || 1;
+    this.currentPages.set(id, p);
+    const url = pathToFileURL(file).href;
+    // Cache-bust query ensures Chromium PDF plugin immediately re-renders new highlights.
+    const targetUrl = annotated ? `${url}?v=${Date.now()}#page=${p}` : `${url}#page=${p}`;
+    await reader.loadURL(targetUrl);
+  }
+
+  async addHighlightAndRefresh(id, payload) {
+    const list = this.saveAnnotation(id, payload);
+    const page = list[0]?.page || payload?.page || this.currentPages.get(id) || 1;
+    await this.reloadReaderPdf(id, page);
+    return list;
+  }
+
+  async undoLastHighlight(id) {
+    const list = this.annotations(id);
+    if (!list.length) return;
+    const lastPage = list[0].page || this.currentPages.get(id) || 1;
+    this.deleteAnnotation(id, list[0].id);
+    await this.reloadReaderPdf(id, lastPage);
+  }
+
+  async clearAllHighlights(id) {
+    const doc = this.store.get(id);
+    if (!doc.annotations?.length) return;
+    doc.annotations = [];
+    this.store.put(doc);
+    this.onDocChanged(id);
+    await this.reloadReaderPdf(id, this.currentPages.get(id) || 1);
+  }
+
+  cancelTranslate(id) {
+    const job = this.translateJobs.get(id);
+    if (job) {
+      job.abort();
+      this.translateJobs.delete(id);
+    }
+  }
+
+  async startTranslate(id, popup, { text = "", mode = "literal", page = null } = {}) {
+    if (!this.ai) throw Error("AI 服务尚未就绪");
+    const quote = String(text || "").trim().slice(0, 12000);
+    if (!quote) throw Error("请先选中需要翻译的文字");
+    this.cancelTranslate(id);
+    const controller = new AbortController();
+    this.translateJobs.set(id, controller);
+    const requestId = randomUUID();
+    const doc = this.store.get(id);
+    const targetPage = Number(page) || this.detectPage(id, quote);
+    const prompt = `论文标题：${doc.title}\n选段位置：PDF 第 ${targetPage} 页\n请将下方科研论文选段准确、流畅地翻译为简体中文，保留关键英文专业术语、基因/蛋白名、统计符号与图号。只输出译文，不要寒暄或多余解释。\n\n<选中原文>\n${quote}\n</选中原文>`;
+    const send = (ev) => {
+      if (popup && !popup.isDestroyed())
+        popup.webContents.send("paperdesk:pdf-assist-event", ev);
+    };
+    (async () => {
+      try {
+        const result = await this.ai.request(
+          prompt,
+          null,
+          controller.signal,
+          (delta) => send({ type: "translateDelta", requestId, delta }),
+          {
+            taskType: "light",
+            timeoutMs: 180000,
+            onReasoning: () =>
+              send({ type: "translateDelta", requestId, delta: "", reasoning: true }),
+          },
+        );
+        if (!controller.signal.aborted) {
+          send({
+            type: "translateDone",
+            requestId,
+            text: result,
+            model: this.ai.config().model || "",
+          });
+        }
+      } catch (e) {
+        send({
+          type: "translateError",
+          requestId,
+          cancelled: controller.signal.aborted || e.name === "AbortError",
+          error: e.message || "AI 翻译失败",
+        });
+      } finally {
+        if (this.translateJobs.get(id) === controller)
+          this.translateJobs.delete(id);
+      }
+    })();
+    return { requestId };
+  }
+
+  async showPopup(id, { text = "", x = null, y = null, autoTranslate = false } = {}) {
+    const reader = this.windows.get(id);
+    if (!reader || reader.isDestroyed()) return null;
+    const rb = reader.getBounds();
+    const width = autoTranslate ? 420 : 310;
+    const height = autoTranslate ? 210 : 48;
+    const rawX = x !== null ? rb.x + x - Math.round(width / 2) : rb.x + Math.round((rb.width - width) / 2);
+    const rawY = y !== null ? rb.y + y + 16 : rb.y + 88;
+    const px = Math.max(rb.x + 12, Math.min(rawX, rb.x + rb.width - width - 12));
+    const py = Math.max(rb.y + 44, Math.min(rawY, rb.y + rb.height - height - 16));
+    const page = this.detectPage(id, text);
+    const theme = await this.currentTheme();
+    const payload = {
+      type: "selection",
+      text,
+      page,
+      autoTranslate,
+      theme,
+      modelLabel: this.activeModelLabel(),
+    };
+
+    let popup = this.popups.get(id);
+    if (popup && !popup.isDestroyed()) {
+      this.cancelTranslate(id);
+      popup.setBounds({ x: px, y: py, width, height });
+      popup.show();
+      popup.focus();
+      popup.webContents.send("paperdesk:pdf-assist-event", payload);
+      return popup;
+    }
+
+    popup = new this.BrowserWindow({
+      parent: reader,
+      width,
+      height,
+      x: px,
+      y: py,
+      frame: false,
+      resizable: false,
+      show: false,
+      skipTaskbar: true,
+      hasShadow: true,
+      backgroundColor: theme === "dark" ? "#17201d" : "#ffffff",
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        preload: path.join(__dirname, "pdf-assist-preload.cjs"),
+      },
+    });
+    this.popups.set(id, popup);
+    popup.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    popup.webContents.on("will-navigate", (e) => e.preventDefault());
+    // Dismiss cleanly when user clicks back into the PDF (unless actively streaming)
+    popup.on("blur", () => {
+      if (!this.translateJobs.has(id) && !popup.isDestroyed()) {
+        popup.destroy();
+      }
+    });
+    popup.on("closed", () => {
+      this.cancelTranslate(id);
+      this.popups.delete(id);
+    });
+    await popup.loadFile(path.join(__dirname, "pdf-assist.html"));
+    popup.show();
+    popup.focus();
+    popup.webContents.send("paperdesk:pdf-assist-event", payload);
+    return popup;
+  }
+
+  async grabSelection(reader) {
+    const prev = this.clipboard?.readText() || "";
+    try {
+      reader.webContents.copy();
+      await new Promise((r) => setTimeout(r, 90));
+    } catch {}
+    const next = this.clipboard?.readText() || "";
+    return next && next.trim() ? next : prev;
+  }
+
+  async find(id) {
+    const reader = this.windows.get(id);
+    if (!reader || reader.isDestroyed()) return;
+    let finder = this.finders.get(id);
+    if (finder && !finder.isDestroyed()) {
+      finder.show();
+      finder.focus();
+      finder.webContents.send("paperdesk:pdf-find-focus");
+      return;
+    }
+    finder = new this.BrowserWindow({
+      parent: reader,
+      width: 420,
+      height: 105,
+      resizable: false,
+      frame: false,
+      show: false,
+      skipTaskbar: true,
+      backgroundColor: "#f8faf7",
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        preload: path.join(__dirname, "pdf-search-preload.cjs"),
+      },
+    });
+    this.finders.set(id, finder);
+    const position = () => {
+      if (!finder.isDestroyed()) {
+        const b = reader.getBounds();
+        finder.setPosition(b.x + b.width - 450, b.y + 100);
+      }
+    };
+    position();
+    reader.on("move", position);
+    reader.on("resize", position);
+    finder.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    finder.webContents.on("will-navigate", (e) => e.preventDefault());
+    finder.on("closed", () => {
+      this.finders.delete(id);
+      reader.removeListener("move", position);
+      reader.removeListener("resize", position);
+    });
+    await finder.loadFile(path.join(__dirname, "pdf-search.html"));
+    finder.show();
+    finder.focus();
+  }
+
+  async open(id, page = null) {
+    const doc = this.store.get(id),
+      origFile = await this.fastVerifiedOriginal(doc);
+    if (page !== null && (!Number.isInteger(page) || page < 1 || page > doc.pageCount))
+      throw Error("页码超出原文范围");
+    const savedPage = this.store.getLastPdfPage ? this.store.getLastPdfPage(id) : 1;
+    const initialPage = page || this.currentPages.get(id) || Math.min(doc.pageCount || 1, savedPage) || 1;
+    this.rememberPage(id, initialPage);
+    const { file, annotated } = await this.renderAnnotatedPdf(id);
+    const origUrl = pathToFileURL(origFile).href;
+    const annUrl = pathToFileURL(this.annotatedPath(id)).href;
+    const activeUrl = pathToFileURL(file).href;
+    const targetPage = initialPage;
+    const targetUrl = `${activeUrl}#page=${targetPage}`;
+
+    const existing = this.windows.get(id);
+    if (existing && !existing.isDestroyed()) {
+      if (page !== null) await existing.loadURL(targetUrl);
+      if (existing.isMinimized()) existing.restore();
+      existing.show();
+      existing.focus();
+      return { opened: true, reused: true };
+    }
+    const title = "PDF 原文 · " + doc.title + " · PaperDesk",
+      window = new this.BrowserWindow({
+        width: 1180,
+        height: 900,
+        minWidth: 720,
+        minHeight: 540,
+        title,
+        backgroundColor: "#2b2d30",
+        autoHideMenuBar: true,
+        icon: path.join(__dirname, "..", "assets", "icon.ico"),
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          plugins: true,
+          partition: "pdf-original",
+        },
+      });
+    this.windows.set(id, window);
+    window.setAutoHideMenuBar(false);
+    window.setMenu(
+      this.Menu.buildFromTemplate([
+        {
+          label: "原文",
+          submenu: [
+            {
+              label: "查找文字…",
+              accelerator: "CmdOrCtrl+F",
+              click: () => this.find(id).catch(() => {}),
+            },
+            { label: "关闭原文", role: "close" },
+          ],
+        },
+        {
+          label: "查看",
+          submenu: [
+            { label: "复制所选文字", role: "copy" },
+            { label: "全选", role: "selectAll" },
+            { type: "separator" },
+            { label: "全屏", role: "togglefullscreen" },
+          ],
+        },
+        {
+          label: "翻译与荧光笔",
+          submenu: [
+            {
+              label: "AI 翻译所选文字",
+              accelerator: "CmdOrCtrl+T",
+              click: async () => {
+                const txt = await this.grabSelection(window);
+                if (txt.trim())
+                  await this.showPopup(id, { text: txt, autoTranslate: true });
+              },
+            },
+            {
+              label: "黄色荧光笔高亮所选文字",
+              accelerator: "CmdOrCtrl+H",
+              click: async () => {
+                const txt = await this.grabSelection(window);
+                if (txt.trim())
+                  await this.addHighlightAndRefresh(id, { quote: txt, color: "yellow" });
+              },
+            },
+            { type: "separator" },
+            {
+              label: "标注与译文抽屉",
+              accelerator: "CmdOrCtrl+Shift+A",
+              click: () => this.toggleDrawer(id).catch(() => {}),
+            },
+            {
+              label: "撤销上一条荧光笔",
+              click: () => this.undoLastHighlight(id).catch(() => {}),
+            },
+            {
+              label: "清除本篇全部荧光笔",
+              click: () => this.clearAllHighlights(id).catch(() => {}),
+            },
+          ],
+        },
+      ]),
+    );
+    window.webContents.on("context-menu", (_, params) => {
+      const sel = String(params.selectionText || "").trim();
+      if (sel) {
+        // Instantly open compact floating pill right next to the selected text!
+        this.showPopup(id, { text: sel, x: params.x, y: params.y, autoTranslate: false }).catch(() => {});
+        return;
+      }
+      const annCount = this.annotations(id).length;
+      const items = [
+        { label: "查找文字…", click: () => this.find(id).catch(() => {}) },
+        {
+          label: `管理本篇荧光笔标注 (${annCount})`,
+          click: () => this.toggleDrawer(id).catch(() => {}),
+        },
+        { label: "全选", role: "selectAll" },
+      ];
+      if (annCount > 0) {
+        items.push(
+          { type: "separator" },
+          { label: "撤销上一条荧光笔", click: () => this.undoLastHighlight(id).catch(() => {}) },
+          { label: "清除本篇全部荧光笔", click: () => this.clearAllHighlights(id).catch(() => {}) },
+        );
+      }
+      this.Menu.buildFromTemplate(items).popup({ window });
+    });
+    window.webContents.on("found-in-page", (_, r) => {
+      const finder = this.finders.get(id);
+      if (finder && !finder.isDestroyed())
+        finder.webContents.send("paperdesk:pdf-found", {
+          matches: r.matches,
+          activeMatchOrdinal: r.activeMatchOrdinal,
+        });
+    });
+    window.webContents.on("before-input-event", (e, input) => {
+      if (input.type !== "keyDown" || !(input.control || input.meta)) return;
+      const key = input.key.toLowerCase();
+      if (key === "f" && !input.shift) {
+        e.preventDefault();
+        this.find(id).catch(() => {});
+      } else if (key === "t" && !input.shift) {
+        e.preventDefault();
+        this.grabSelection(window)
+          .then((txt) => {
+            if (txt.trim()) return this.showPopup(id, { text: txt, autoTranslate: true });
+          })
+          .catch(() => {});
+      } else if (key === "h" && !input.shift) {
+        e.preventDefault();
+        this.grabSelection(window)
+          .then((txt) => {
+            if (txt.trim())
+              return this.addHighlightAndRefresh(id, { quote: txt, color: "yellow" });
+          })
+          .catch(() => {});
+      }
+    });
+    window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    window.webContents.on("will-navigate", (event, target) => {
+      const base = target.split("#")[0].split("?")[0];
+      if (base !== origUrl && base !== annUrl) event.preventDefault();
+    });
+    window.webContents.on("page-title-updated", (event) => {
+      event.preventDefault();
+      window.setTitle(title);
+    });
+    window.webContents.on("did-navigate-in-page", (_, url) => {
+      const m = String(url || "").match(/#page=(\d+)/i);
+      if (m) this.rememberPage(id, Number(m[1]));
+    });
+    window.on("closed", () => {
+      this.cancelTranslate(id);
+      const finder = this.finders.get(id);
+      if (finder && !finder.isDestroyed()) finder.destroy();
+      const popup = this.popups.get(id);
+      if (popup && !popup.isDestroyed()) popup.destroy();
+      const drawer = this.drawers.get(id);
+      if (drawer && !drawer.isDestroyed()) drawer.destroy();
+      this.windows.delete(id);
+      this.currentPages.delete(id);
+    });
+    try {
+      await window.loadURL(targetUrl);
+      window.setTitle(title);
+      window.show();
+      window.focus();
+      return { opened: true, reused: false };
+    } catch (e) {
+      window.destroy();
+      throw Error("PDF 阅读窗口打开失败：" + e.message);
+    }
+  }
+  closeDocument(id) {
+    this.cancelTranslate(id);
+    const popup = this.popups.get(id);
+    if (popup && !popup.isDestroyed()) popup.destroy();
+    const drawer = this.drawers.get(id);
+    if (drawer && !drawer.isDestroyed()) drawer.destroy();
+    const w = this.windows.get(id);
+    if (w && !w.isDestroyed()) w.destroy();
+    this.windows.delete(id);
+  }
+  close() {
+    for (const id of [...this.translateJobs.keys()]) this.cancelTranslate(id);
+    for (const w of this.popups.values()) if (!w.isDestroyed()) w.destroy();
+    this.popups.clear();
+    for (const w of this.drawers.values()) if (!w.isDestroyed()) w.destroy();
+    this.drawers.clear();
+    for (const w of this.windows.values()) if (!w.isDestroyed()) w.destroy();
+    this.windows.clear();
+  }
+}
+module.exports = { OriginalReader };

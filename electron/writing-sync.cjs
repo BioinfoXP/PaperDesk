@@ -1,0 +1,80 @@
+// Immutable per-entity DAGs: independent chapters merge, concurrent edits retain both heads.
+const fs=require('node:fs');
+const path=require('node:path');
+const {DavJournal}=require('./dav-journal.cjs');
+const {atomicWrite}=require('./core.cjs');
+const {hash,validHash,validateRecord,boundedBody}=require('./writing-store.cjs');
+class WritingSync {
+  constructor(writing,transport){this.w=writing;this.transport=transport;this.root=writing.root;this.journal=new DavJournal(this);this.commits=new Map();this.state={entries:{}};}
+  get controller(){return this.transport.controller;}
+  url(relative=''){const c=this.transport.config();return c.url+'/'+c.remoteFolder.split('/').map(encodeURIComponent).join('/')+'/manuscripts/v1/'+relative;}
+  stateFile(){return path.join(this.root,'sync','writing-'+hash(this.url())+'.json');}
+  request(url,options){return this.transport.request(url,options);}
+  async json(url,missing=false){const r=await this.request(url);if(missing&&r.status===404)return null;if(!r.ok)throw Error(`稿件同步读取失败（HTTP ${r.status}）`);const txt=(await boundedBody(r,7000000)).toString('utf8');return {value:JSON.parse(txt),etag:null};}
+  async commit(id){if(!validHash(id))throw Error('稿件同步版本无效');if(this.commits.has(id))return this.commits.get(id);let r;try{r=this.w.record(id);}catch{r=(await this.json(this.url('commits/'+id+'.json'))).value;}validateRecord(r);if(hash(JSON.stringify(r))!==id)throw Error('稿件版本校验失败');this.commits.set(id,r);return r;}
+  async immutable(relative,bytes){const [dir,name]=relative.split('/');const known=this.remoteFiles?.[dir];if(known?.has(name))return false;const r=await this.request(this.url(relative),{method:'HEAD'});await r.body?.cancel();if(r.ok){known?.add(name);return false;}if(r.status!==404)throw Error(`稿件同步检查失败（HTTP ${r.status}）`);const put=await this.request(this.url(relative),{method:'PUT',headers:{'If-None-Match':'*','Content-Type':'application/octet-stream'},body:bytes});await put.body?.cancel();if(!put.ok&&put.status!==412)throw Error(`稿件同步上传失败（HTTP ${put.status}）`);const check=await this.request(this.url(relative));if(!check.ok)throw Error('稿件上传核验失败');const stored=await boundedBody(check,160000000);if(hash(stored)!==hash(bytes))throw Error('稿件上传内容校验失败，本地内容已保留');known?.add(name);return true;}
+  async files(r,download=false){if(r.kind!=='asset')return;for(const name of new Set([r.value.file,r.value.preview].filter(Boolean))){const file=this.w.file(r.projectId,name),expected=name.split('.')[0],token=r.projectId+'|'+name;if(this.validatedFiles?.has(token))continue;if(download){if(fs.existsSync(file)&&hash(fs.readFileSync(file))===expected){this.validatedFiles?.add(token);continue;}const res=await this.request(this.url('objects/'+name));if(!res.ok)throw Error('稿件原件下载失败');const size=Number(res.headers.get('content-length'));if(size>160000000)throw Error('远端素材超过限制');const bytes=await boundedBody(res,160000000);if(bytes.length>160000000||hash(bytes)!==expected)throw Error('稿件素材哈希校验失败');atomicWrite(file,bytes);}else{if(!fs.existsSync(file))throw Error('稿件原件缺失或损坏，已停止上传');const bytes=fs.readFileSync(file);if(hash(bytes)!==expected)throw Error('稿件原件缺失或损坏，已停止上传');await this.immutable('objects/'+name,bytes);}this.validatedFiles?.add(token);}}
+  async sync(){
+    const rows=this.w.store.query('SELECT revision,id FROM writing_revisions');
+    const marker=await this.json(this.url('sync-protocol.json'),true);
+    if(!rows.length&&!marker)return {uploaded:0,downloaded:0,conflicts:0};
+    if(marker)this.journal.validateMarker(marker.value);
+    // Always inspect the remote namespace, even when this device has no projects yet.
+    for(const dir of ['manuscripts/','manuscripts/v1/','manuscripts/v1/objects/','manuscripts/v1/commits/','manuscripts/v1/journal/']){const c=this.transport.config(),url=c.url+'/'+c.remoteFolder.split('/').map(encodeURIComponent).join('/')+'/'+dir;const r=await this.request(url,{method:'MKCOL'});await r.body?.cancel();if(![200,201,204,405].includes(r.status))throw Error(`稿件目录创建失败（HTTP ${r.status}）`);}
+    if(!marker)await this.journal.activate();
+    this.transport.publish({stage:'核对写作历史版本',current:'',completed:0,total:rows.length,syncUnit:'writing-revisions',writingUploaded:0});this.commits.clear();this.validatedFiles=new Set();
+    // One fresh server listing per directory replaces a HEAD request per historical
+    // revision. If listing is unavailable, retain the conservative per-file check.
+    this.remoteFiles={};
+    for(const dir of ['commits','objects'])try{this.remoteFiles[dir]=new Set(await this.journal.directory(dir+'/'));}catch(e){this.controller?.signal.throwIfAborted();this.remoteFiles[dir]=null;}
+    const local={version:1,documents:{},folders:{}};let count=0,uploaded=0,lastPublish=0;
+    const reportProgress=(force=false)=>{
+      const now=Date.now();
+      if(force||now-lastPublish>=150){
+        lastPublish=now;
+        this.transport.publish({completed:count,writingUploaded:uploaded});
+      }
+    };
+    const pending=[];
+    for(const row of rows){
+      // Fast-skip non-asset revisions already present on server without parsing JSON from SQLite.
+      if(!row.id.startsWith('asset:')&&this.remoteFiles.commits?.has(row.revision+'.json')){
+        count++;
+        continue;
+      }
+      pending.push(row);
+    }
+    reportProgress(true);
+    // Process remaining checks/uploads with bounded parallelism instead of 1-by-1 sequential.
+    const concurrency=6;
+    let cursor=0;
+    const worker=async()=>{
+      while(cursor<pending.length){
+        const row=pending[cursor++];
+        this.controller?.signal.throwIfAborted();
+        const r=this.w.record(row.revision);
+        await this.files(r);
+        if(await this.immutable('commits/'+row.revision+'.json',Buffer.from(JSON.stringify(r))))uploaded++;
+        count++;
+        reportProgress();
+      }
+    };
+    await Promise.all(Array.from({length:Math.min(concurrency,pending.length)},()=>worker()));
+    reportProgress(true);
+    for(const e of this.w.entities()){if(e.heads.length)local.documents[hash(e.projectId+'|'+e.id)]=e.heads;}
+    if(Object.keys(local.documents).length)await this.journal.publish(local);
+    const remote=await this.journal.view({version:1,documents:{},folders:{}});let conflicts=0,downloaded=0;
+    // Import every ancestor and its immutable files before exposing any record.
+    // Skip deep historical parent walks for ephemeral AI task snapshots so legacy
+    // multi-thousand-tick task chains cannot trigger recursion limits or bloat sync.
+    const seen=new Set();
+    const load=async(id,key,visiting=new Set())=>{if(seen.has(id))return;this.controller?.signal.throwIfAborted();if(visiting.has(id)||visiting.size>2000)throw Error('稿件版本链异常');const r=await this.commit(id);if(r.key!==key)throw Error('稿件版本链归属不匹配');const next=new Set(visiting);next.add(id);if(r.kind!=='task'){for(const p of r.parents)await load(p,key,next);}await this.files(r,true);this.w.remember(r,id);seen.add(id);};
+    for(const [key,heads] of Object.entries(remote.value.documents)){
+      if(heads.length&&this.w.isPurged((await this.commit(heads[0])).projectId))continue;
+      for(const id of heads)await load(id,key);
+      if(!heads.length)continue;const r=this.w.record(heads[0]),old=this.w.entity(r.projectId,r.id),merged=this.w.mergeHeads(r.projectId,r.id,heads);if(merged.heads.length>1)conflicts++;if(old?.revision!==merged.revision)downloaded++;
+    }
+    this.w.store.flush();return {uploaded,downloaded,conflicts};
+  }
+}
+module.exports={WritingSync};

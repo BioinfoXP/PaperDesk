@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>荧光笔标注与译文</title>
+<style>
+  :root {
+    --bg: rgba(250, 250, 252, 0.96);
+    --card: #ffffff;
+    --line: rgba(0, 0, 0, 0.09);
+    --text: #1d1d1f;
+    --muted: #6e6e73;
+    --blue: #007aff;
+    --danger: #d70015;
+  }
+  :root[data-theme="dark"] {
+    --bg: rgba(28, 28, 30, 0.96);
+    --card: #242428;
+    --line: rgba(255, 255, 255, 0.12);
+    --text: #f5f5f7;
+    --muted: #aeaeb2;
+    --blue: #0a84ff;
+    --danger: #ff453a;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Microsoft YaHei UI", sans-serif;
+    background: var(--bg); color: var(--text);
+  }
+  .shell {
+    display: flex; flex-direction: column; height: 100%;
+    border-left: 1px solid var(--line);
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 12px 14px; border-bottom: 1px solid var(--line);
+    -webkit-app-region: drag;
+  }
+  header h1 { margin: 0; font-size: 13.5px; font-weight: 600; }
+  header .actions { display: flex; gap: 6px; -webkit-app-region: no-drag; }
+  button {
+    font: inherit; cursor: pointer; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); border-radius: 7px; padding: 4px 9px;
+    font-size: 12px;
+  }
+  button:hover { border-color: var(--blue); color: var(--blue); }
+  button.danger:hover { border-color: var(--danger); color: var(--danger); }
+  .filters {
+    display: flex; gap: 5px; padding: 8px 14px; border-bottom: 1px solid var(--line);
+  }
+  .filters button.active { background: var(--blue); color: #fff; border-color: transparent; }
+  .list {
+    flex: 1; overflow-y: auto; padding: 10px 12px 16px;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .empty {
+    text-align: center; color: var(--muted); padding: 48px 18px; font-size: 12.5px;
+  }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 11px; border-left: 3.5px solid #ffd60a;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .card.c-green { border-left-color: #34c759; }
+  .card.c-blue { border-left-color: #0a84ff; }
+  .card.c-red { border-left-color: #ff453a; }
+  .card-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .page-btn {
+    border: 0; background: rgba(0, 122, 255, 0.12); color: var(--blue);
+    font-weight: 600; padding: 2px 7px; border-radius: 99px; font-size: 11px;
+  }
+  .quote { margin: 0; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; }
+  .trans {
+    margin: 0; font-size: 12px; color: var(--muted);
+    background: rgba(118, 118, 128, 0.09); border-radius: 6px; padding: 6px 8px;
+    white-space: pre-wrap; word-break: break-word;
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <h1 id="title">本篇标注 (0)</h1>
+    <div class="actions">
+      <button id="copyAll" title="复制全部标注">复制全部</button>
+      <button id="closeBtn" title="关闭抽屉">×</button>
+    </div>
+  </header>
+  <div class="filters" id="filters">
+    <button data-c="all" class="active">全部</button>
+    <button data-c="yellow">黄</button>
+    <button data-c="green">绿</button>
+    <button data-c="blue">蓝</button>
+    <button data-c="red">红</button>
+  </div>
+  <div class="list" id="list"></div>
+</div>
+<script>
+let items = [];
+let colorFilter = "all";
+const $ = (id) => document.getElementById(id);
+
+function render() {
+  const shown = colorFilter === "all" ? items : items.filter((a) => (a.color || "yellow") === colorFilter);
+  $("title").textContent = `本篇标注 (${items.length})`;
+  const list = $("list");
+  list.innerHTML = "";
+  if (!shown.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = items.length ? "当前颜色下暂无标注" : "在 PDF 中划选文字后右键或按 Ctrl+H 即可高亮标注";
+    list.appendChild(empty);
+    return;
+  }
+  for (const a of shown) {
+    const card = document.createElement("article");
+    card.className = "card c-" + (a.color || "yellow");
+    const top = document.createElement("div");
+    top.className = "card-top";
+    const jump = document.createElement("button");
+    jump.className = "page-btn";
+    jump.textContent = `第 ${a.page || 1} 页 ↗`;
+    jump.onclick = () => window.pdfDrawer.jump(a.page || 1);
+    const del = document.createElement("button");
+    del.className = "danger";
+    del.textContent = "删除";
+    del.onclick = async () => {
+      await window.pdfDrawer.remove(a.id);
+      await load();
+    };
+    top.append(jump, del);
+    card.appendChild(top);
+    const q = document.createElement("p");
+    q.className = "quote";
+    q.textContent = a.quote || "";
+    card.appendChild(q);
+    if (a.translation) {
+      const tr = document.createElement("p");
+      tr.className = "trans";
+      tr.textContent = a.translation;
+      card.appendChild(tr);
+    }
+    list.appendChild(card);
+  }
+}
+
+async function load() {
+  const data = await window.pdfDrawer.list();
+  document.documentElement.dataset.theme = data.theme || "light";
+  items = Array.isArray(data.annotations) ? data.annotations : [];
+  render();
+}
+
+$("filters").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-c]");
+  if (!btn) return;
+  colorFilter = btn.dataset.c;
+  for (const b of $("filters").querySelectorAll("button"))
+    b.classList.toggle("active", b === btn);
+  render();
+});
+$("copyAll").onclick = async () => {
+  const text = items
+    .map((a) => `[P.${a.page || 1}] ${a.quote}${a.translation ? "\n译文：" + a.translation : ""}`)
+    .join("\n\n");
+  if (text) await window.pdfDrawer.copy(text);
+};
+$("closeBtn").onclick = () => window.pdfDrawer.close();
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") window.pdfDrawer.close();
+});
+window.pdfDrawer.onUpdate((payload) => {
+  if (payload?.theme) document.documentElement.dataset.theme = payload.theme;
+  if (Array.isArray(payload?.annotations)) {
+    items = payload.annotations;
+    render();
+  }
+});
+load();
+</script>
+</body>
+</html>

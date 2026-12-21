@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+<title>PDF 快捷翻译与荧光笔</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --soft: #f5f5f7;
+    --border: rgba(0, 0, 0, 0.12);
+    --text: #1d1d1f;
+    --muted: #86868b;
+    --accent: #007aff;
+    --accent-hover: #0066d6;
+    --danger: #ff3b30;
+  }
+  :root[data-theme="dark"] {
+    --bg: #1e1e21;
+    --soft: #2c2c2e;
+    --border: rgba(255, 255, 255, 0.14);
+    --text: #f5f5f7;
+    --muted: #98989d;
+    --accent: #0a84ff;
+    --accent-hover: #409cff;
+    --danger: #ff6961;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body {
+    margin: 0; padding: 0; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 13.5px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    height: 100vh;
+  }
+
+  /* Compact floating action pill */
+  .pill {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px; height: 46px;
+    -webkit-app-region: no-drag;
+  }
+  .pill-btn {
+    border: 0; background: transparent; color: var(--text);
+    font: inherit; font-size: 13px; font-weight: 500;
+    padding: 5px 10px; border-radius: 7px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
+  }
+  .pill-btn:hover { background: var(--soft); }
+  .pill-btn.primary { background: var(--accent); color: #fff; }
+  .pill-btn.primary:hover { background: var(--accent-hover); }
+  .divider { width: 1px; height: 20px; background: var(--border); flex-shrink: 0; }
+  .dots { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; }
+  .dot {
+    width: 20px; height: 20px; border-radius: 50%; cursor: pointer;
+    border: 2px solid rgba(0,0,0,.14); padding: 0; transition: transform .12s;
+  }
+  .dot:hover { transform: scale(1.18); border-color: rgba(0,0,0,.35); }
+  .dot[data-color="yellow"] { background: #ffe84a; }
+  .dot[data-color="green"]  { background: #5ee68a; }
+  .dot[data-color="blue"]   { background: #6ec4ff; }
+  .dot[data-color="red"]    { background: #ff8a96; }
+  .icon-x {
+    margin-left: auto; width: 26px; height: 26px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--muted); cursor: pointer; font-size: 16px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .icon-x:hover { background: var(--soft); color: var(--text); }
+
+  /* Expanded translation popover */
+  .popover { display: flex; flex-direction: column; height: 100vh; }
+  .pop-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--soft);
+    -webkit-app-region: drag;
+  }
+  .pop-head-left { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+  .pop-head-left strong { color: var(--text); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pop-head-right { display: flex; align-items: center; gap: 4px; -webkit-app-region: no-drag; }
+  .pop-body {
+    flex: 1; overflow-y: auto; padding: 12px 14px;
+    font-size: 14px; line-height: 1.75; white-space: pre-wrap; word-break: break-word;
+    user-select: text;
+  }
+  .pop-body.error { color: var(--danger); }
+  .pop-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 7px 12px; border-top: 1px solid var(--border); background: var(--soft);
+    flex-shrink: 0;
+  }
+  .foot-left { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .foot-right { display: inline-flex; align-items: center; gap: 6px; }
+  .sm-btn {
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .sm-btn:hover:not(:disabled) { background: var(--soft); }
+  .sm-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+  <div id="pillView" class="pill">
+    <button type="button" id="pillTranslateBtn" class="pill-btn primary">翻译</button>
+    <span class="divider"></span>
+    <span class="dots" aria-label="荧光笔高亮">
+      <button type="button" class="dot" data-color="yellow" title="黄色荧光笔"></button>
+      <button type="button" class="dot" data-color="green" title="绿色荧光笔"></button>
+      <button type="button" class="dot" data-color="blue" title="蓝色荧光笔"></button>
+      <button type="button" class="dot" data-color="red" title="粉色荧光笔"></button>
+    </span>
+    <span class="divider"></span>
+    <button type="button" id="pillCopyBtn" class="pill-btn">复制</button>
+    <button type="button" id="pillCloseBtn" class="icon-x" title="关闭 (Esc)">×</button>
+  </div>
+
+  <div id="popView" class="popover" hidden>
+    <div class="pop-head">
+      <div class="pop-head-left">
+        <span class="status-dot"></span>
+        <strong id="modelName">AI 翻译</strong>
+        <span id="statusText">准备中…</span>
+      </div>
+      <div class="pop-head-right">
+        <button type="button" id="stopBtn" class="sm-btn" hidden>停止</button>
+        <button type="button" id="popCloseBtn" class="icon-x" title="关闭 (Esc)">×</button>
+      </div>
+    </div>
+    <div id="resultBody" class="pop-body">正在翻译…</div>
+    <div class="pop-foot">
+      <div class="foot-left">
+        <span>荧光笔</span>
+        <span class="dots">
+          <button type="button" class="dot" data-color="yellow" title="黄色荧光笔高亮并保存译文"></button>
+          <button type="button" class="dot" data-color="green" title="绿色荧光笔高亮并保存译文"></button>
+          <button type="button" class="dot" data-color="blue" title="蓝色荧光笔高亮并保存译文"></button>
+          <button type="button" class="dot" data-color="red" title="粉色荧光笔高亮并保存译文"></button>
+        </span>
+      </div>
+      <div class="foot-right">
+        <button type="button" id="retryBtn" class="sm-btn" hidden>重试</button>
+        <button type="button" id="copyResultBtn" class="sm-btn" disabled>复制译文</button>
+      </div>
+    </div>
+  </div>
+<script src="pdf-assist.js"></script>
+</body>
+</html>

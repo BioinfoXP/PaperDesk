@@ -1,0 +1,45 @@
+.analysis-panel-progress {
+  color: #557d46 !important;
+  font-weight: 500;
+  line-height: 1.8;
+}
+.partial-analysis-heading {
+  margin: 18px 22px;
+  padding: 15px 17px;
+  border: 1px solid #d7e4ca;
+  border-radius: 9px;
+  background: #f1f7eb;
+  line-height: 1.8;
+}
+.partial-analysis-heading strong {
+  display: block;
+  font-size: calc(14px * var(--text-scale));
+  color: #5c7d4b;
+}
+.partial-analysis-heading span {
+  display: block;
+  font-size: calc(12px * var(--text-scale));
+  color: #899f78;
+  margin-top: 4px;
+}
+.previous-analysis {
+  margin: 0 22px 22px;
+  border-top: 1px solid #e1e8d8;
+  padding-top: 14px;
+}
+.previous-analysis > summary {
+  cursor: pointer;
+  font-size: calc(13px * var(--text-scale));
+  color: #8b9d7d;
+  padding: 7px 0;
+}
+.partial-analysis .subfigure-list {
+  margin-top: 12px;
+}
+.analysis-status.recovering,
+.analysis-status.paused {
+  background: #f7f8ec;
+}
+.compact-reading .analysis-status.done > div:first-child {
+  flex-wrap: wrap;
+}

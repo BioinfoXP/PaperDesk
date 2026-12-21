@@ -1,0 +1,74 @@
+{
+  "name": "paperdesk",
+  "version": "0.8.0",
+  "private": true,
+  "description": "Local literature library and figure reading workbench",
+  "author": {
+    "name": "Peng Xia",
+    "email": "xp294053@163.com"
+  },
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "node scripts/build.mjs",
+    "start": "electron .",
+    "test": "node --test tests/core.test.cjs tests/reading.test.cjs tests/webdav.test.cjs tests/library-tools.test.cjs tests/library-management.test.cjs tests/analysis.test.cjs tests/dav-xml.test.cjs tests/document-files.test.cjs tests/chat-service.test.cjs tests/writing.test.cjs tests/v080-upgrades.test.cjs",
+    "test:e2e": "node tests/e2e.cjs",
+    "test:layout": "node tests/layout.cjs",
+    "pack": "node scripts/pack.mjs",
+    "release": "npm run build && npm run pack",
+    "test:writing": "node tests/writing-e2e.cjs"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "0.8.15",
+    "diff": "^9.0.0",
+    "docx": "^9.15.2",
+    "fflate": "^0.8.3",
+    "image-size": "^2.0.4",
+    "jose": "^6.1.0",
+    "openai": "^7.21.0",
+    "proper-lockfile": "^4.1.2",
+    "yazl": "^3.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.0.0",
+    "adm-zip": "^0.6.1",
+    "electron": "45.2.1",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.27.0",
+    "lucide-react": "^1.65.0",
+    "playwright": "^1.58.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "vite": "^8.0.0"
+  },
+  "build": {
+    "appId": "local.paperdesk.desktop",
+    "productName": "PaperDesk",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "dist/**/*",
+      "package.json",
+      "licenses/**/*",
+      "assets/icon.ico"
+    ],
+    "extraResources": [
+      {
+        "from": "worker/dist/pdf-worker",
+        "to": "pdf-worker"
+      }
+    ],
+    "win": {
+      "target": "dir",
+      "icon": "assets/icon.ico",
+      "signExecutable": false
+    },
+    "artifactName": "PaperDesk-${version}-Windows-x64.${ext}"
+  }
+}
