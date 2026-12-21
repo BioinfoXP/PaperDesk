@@ -47,6 +47,8 @@ class OriginalReader {
     this.drawers = /* @__PURE__ */ new Map();
     this.docks = /* @__PURE__ */ new Map();
     this.dockStates = /* @__PURE__ */ new Map();
+    this.bakeTimers = /* @__PURE__ */ new Map();
+    this.toasts = /* @__PURE__ */ new Map();
     this.currentPages = /* @__PURE__ */ new Map();
     this.translateJobs = /* @__PURE__ */ new Map();
     this.verifiedCache = /* @__PURE__ */ new Map();
@@ -212,14 +214,15 @@ class OriginalReader {
       const { id } = resolveDrawer(event);
       const p = Math.max(1, Math.floor(Number(page) || 1));
       this.rememberPage(id, p);
-      await this.reloadReaderPdf(id, p);
+      await this.jumpReaderPage(id, p);
       return true;
     });
     ipcMain.handle("paperdesk:pdf-drawer-delete", async (event, annId) => {
       const { id } = resolveDrawer(event);
       const list = this.deleteAnnotation(id, annId);
-      await this.reloadReaderPdf(id, this.currentPages.get(id) || 1);
+      this.scheduleBakeAnnotated(id);
       this.syncDrawer(id);
+      this.showToast(id, "已删除荧光笔标注");
       return list;
     });
     ipcMain.handle("paperdesk:pdf-drawer-copy", (event, text) => {
@@ -493,6 +496,75 @@ class OriginalReader {
     return { file: out, annotated: true };
   }
 
+  scheduleBakeAnnotated(id) {
+    const prev = this.bakeTimers.get(id);
+    if (prev) clearTimeout(prev);
+    const t = setTimeout(() => {
+      this.bakeTimers.delete(id);
+      this.renderAnnotatedPdf(id).catch(() => {});
+    }, 350);
+    this.bakeTimers.set(id, t);
+  }
+
+  async showToast(id, text) {
+    const reader = this.windows.get(id);
+    if (!reader || reader.isDestroyed() || !reader.isVisible() || reader.isMinimized()) return;
+    const prev = this.toasts.get(id);
+    if (prev) {
+      clearTimeout(prev.timer);
+      if (prev.win && !prev.win.isDestroyed()) prev.win.destroy();
+      this.toasts.delete(id);
+    }
+    try {
+      const rb = reader.getBounds();
+      const width = Math.min(360, Math.max(200, text.length * 13 + 44));
+      const height = 36;
+      const x = rb.x + Math.round((rb.width - width) / 2);
+      const y = rb.y + 62;
+      const toast = new this.BrowserWindow({
+        parent: reader,
+        width,
+        height,
+        x,
+        y,
+        frame: false,
+        transparent: true,
+        resizable: false,
+        movable: false,
+        focusable: false,
+        skipTaskbar: true,
+        show: false,
+        hasShadow: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      });
+      toast.setIgnoreMouseEvents(true);
+      const safe = String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+      const html = `<!doctype html><html><body style="margin:0;padding:0;overflow:hidden;background:transparent;display:flex;align-items:center;justify-content:center;height:100vh;font:12.5px/1 -apple-system,BlinkMacSystemFont,'Microsoft YaHei UI',sans-serif"><div style="background:rgba(28,28,30,0.88);color:#fff;padding:8px 16px;border-radius:999px;box-shadow:0 4px 14px rgba(0,0,0,0.22);white-space:nowrap">${safe}</div></body></html>`;
+      await toast.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+      if (toast.isDestroyed() || reader.isDestroyed() || !reader.isVisible()) return;
+      toast.showInactive();
+      const timer = setTimeout(() => {
+        if (!toast.isDestroyed()) toast.destroy();
+        if (this.toasts.get(id)?.win === toast) this.toasts.delete(id);
+      }, 1700);
+      this.toasts.set(id, { win: toast, timer });
+    } catch {}
+  }
+
+  async jumpReaderPage(id, page) {
+    const reader = this.windows.get(id);
+    if (!reader || reader.isDestroyed()) return;
+    const p = Math.max(1, Math.floor(Number(page) || 1));
+    this.currentPages.set(id, p);
+    const curUrl = reader.webContents.getURL();
+    const base = curUrl.split("#")[0];
+    if (base && /\.pdf(?:\?.*)?$/i.test(base)) {
+      await reader.loadURL(`${base}#page=${p}`);
+      return;
+    }
+    await this.reloadReaderPdf(id, p);
+  }
+
   async reloadReaderPdf(id, page) {
     const reader = this.windows.get(id);
     if (!reader || reader.isDestroyed()) return;
@@ -508,16 +580,22 @@ class OriginalReader {
   async addHighlightAndRefresh(id, payload) {
     const list = this.saveAnnotation(id, payload);
     const page = list[0]?.page || payload?.page || this.currentPages.get(id) || 1;
-    await this.reloadReaderPdf(id, page);
+    this.currentPages.set(id, page);
+    this.syncDrawer(id);
+    // Bake annotated.pdf quietly in background WITHOUT reloading/reopening the PDF viewer!
+    this.scheduleBakeAnnotated(id);
+    const colorName = { yellow: "黄色", green: "绿色", blue: "蓝色", red: "粉色" }[payload?.color] || "黄色";
+    this.showToast(id, `✓ 已添加${colorName}荧光笔（第 ${page} 页 · 共 ${list.length} 条）`);
     return list;
   }
 
   async undoLastHighlight(id) {
     const list = this.annotations(id);
     if (!list.length) return;
-    const lastPage = list[0].page || this.currentPages.get(id) || 1;
     this.deleteAnnotation(id, list[0].id);
-    await this.reloadReaderPdf(id, lastPage);
+    this.syncDrawer(id);
+    this.scheduleBakeAnnotated(id);
+    this.showToast(id, "已撤销上一条荧光笔标注");
   }
 
   async clearAllHighlights(id) {
@@ -526,7 +604,9 @@ class OriginalReader {
     doc.annotations = [];
     this.store.put(doc);
     this.onDocChanged(id);
-    await this.reloadReaderPdf(id, this.currentPages.get(id) || 1);
+    this.syncDrawer(id);
+    this.scheduleBakeAnnotated(id);
+    this.showToast(id, "已清除本篇全部荧光笔标注");
   }
 
   cancelTranslate(id) {
@@ -1060,6 +1140,11 @@ class OriginalReader {
               click: () => this.toggleDrawer(id).catch(() => {}),
             },
             {
+              label: "刷新页面高亮显示",
+              accelerator: "CmdOrCtrl+Shift+R",
+              click: () => this.reloadReaderPdf(id).catch(() => {}),
+            },
+            {
               label: "撤销上一条荧光笔",
               click: () => this.undoLastHighlight(id).catch(() => {}),
             },
@@ -1085,6 +1170,7 @@ class OriginalReader {
           label: `管理本篇荧光笔标注 (${annCount})`,
           click: () => this.toggleDrawer(id).catch(() => {}),
         },
+        ...(annCount > 0 ? [{ label: "刷新页面高亮显示", click: () => this.reloadReaderPdf(id).catch(() => {}) }] : []),
         { label: "全选", role: "selectAll" },
       ];
       if (annCount > 0) {
@@ -1154,6 +1240,10 @@ class OriginalReader {
     window.on("closed", () => {
       this.unbindHotkeys(id);
       this.cancelTranslate(id);
+      const bt = this.bakeTimers.get(id);
+      if (bt) { clearTimeout(bt); this.bakeTimers.delete(id); }
+      const tt = this.toasts.get(id);
+      if (tt) { clearTimeout(tt.timer); if (tt.win && !tt.win.isDestroyed()) tt.win.destroy(); this.toasts.delete(id); }
       const dock = this.docks.get(id);
       if (dock && !dock.isDestroyed()) dock.destroy();
       this.docks.delete(id);
@@ -1182,6 +1272,10 @@ class OriginalReader {
   closeDocument(id) {
     this.unbindHotkeys(id);
     this.cancelTranslate(id);
+    const bt = this.bakeTimers.get(id);
+    if (bt) { clearTimeout(bt); this.bakeTimers.delete(id); }
+    const tt = this.toasts.get(id);
+    if (tt) { clearTimeout(tt.timer); if (tt.win && !tt.win.isDestroyed()) tt.win.destroy(); this.toasts.delete(id); }
     const dock = this.docks.get(id);
     if (dock && !dock.isDestroyed()) dock.destroy();
     this.docks.delete(id);
@@ -1196,6 +1290,13 @@ class OriginalReader {
   }
   close() {
     this.unbindHotkeys();
+    for (const t of this.bakeTimers.values()) clearTimeout(t);
+    this.bakeTimers.clear();
+    for (const tt of this.toasts.values()) {
+      clearTimeout(tt.timer);
+      if (tt.win && !tt.win.isDestroyed()) tt.win.destroy();
+    }
+    this.toasts.clear();
     for (const id of [...this.translateJobs.keys()]) this.cancelTranslate(id);
     for (const w of this.docks.values()) if (!w.isDestroyed()) w.destroy();
     this.docks.clear();

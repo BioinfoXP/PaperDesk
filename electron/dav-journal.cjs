@@ -105,7 +105,7 @@ class DavJournal {
   async directory(relative = "journal/", { withSizes = false } = {}) {
     const url = this.sync.url(relative),
       propBody = withSizes
-        ? '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>'
+        ? '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:allprop/></d:propfind>'
         : '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
       r = await this.sync.request(url, {
         method: "PROPFIND",

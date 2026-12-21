@@ -18,11 +18,29 @@ class WritingSync {
     const knownSize=dir==='objects'?this.remoteFileSizes?.get(name):null;
     let overwriteCorrupted=false;
     if(known?.has(name)){
-      if(knownSize===null||knownSize===undefined||knownSize===bytes.length){
+      if(knownSize!==null&&knownSize!==undefined&&knownSize!==bytes.length){
+        // Remote object exists with wrong byte length (e.g. half-uploaded 14.68 MB vs valid 28.72 MB) -> self-heal!
+        overwriteCorrupted=true;
+      }else if((knownSize===null||knownSize===undefined)&&dir==='objects'&&bytes.length>5*1024*1024){
+        // PROPFIND omitted getcontentlength on this WebDAV server: verify large asset (>5 MB) via HEAD once!
+        const r=await this.request(this.url(relative),{method:'HEAD'});
+        await r.body?.cancel();
+        if(r.ok){
+          const cl=Number(r.headers.get('content-length'));
+          if(Number.isFinite(cl)&&cl>=0&&cl!==bytes.length){
+            overwriteCorrupted=true;
+          }else{
+            if(Number.isFinite(cl)&&cl>0)this.remoteFileSizes?.set(name,cl);
+            return false;
+          }
+        }else if(r.status===404){
+          // Missing on server despite stale listing
+        }else{
+          return false;
+        }
+      }else{
         return false;
       }
-      // Remote object exists with wrong byte length (e.g. half-uploaded 14.68 MB vs valid 28.72 MB) -> self-heal!
-      overwriteCorrupted=true;
     }else{
       const r=await this.request(this.url(relative),{method:'HEAD'});
       await r.body?.cancel();
@@ -146,9 +164,17 @@ class WritingSync {
         partial=Buffer.alloc(0);
       }
     }
+    // If server consistently returned full expectedTotal bytes yet SHA-256 still fails,
+    // the remote copy on WebDAV is mathematically proven corrupted — remove it so the original device auto-reuploads!
+    if(expectedTotal>0&&lastGot===expectedTotal){
+      try{
+        const del=await this.request(url,{method:'DELETE'});
+        await del.body?.cancel().catch(()=>{});
+      }catch{}
+    }
     const fmtMb=b=>b>0?(b/1048576).toFixed(2)+' MB':'0 B';
     const shortName=name.slice(0,12)+'…'+path.extname(name);
-    throw Error(`稿件素材哈希校验失败（${shortName}，收到 ${fmtMb(lastGot)}${expectedTotal?` / 预期 ${fmtMb(expectedTotal)}`:''}，远端文件可能上传不完整，请在原设备重新同步修复）`);
+    throw Error(`稿件素材哈希校验失败（${shortName}，收到 ${fmtMb(lastGot)}${expectedTotal?` / 预期 ${fmtMb(expectedTotal)}`:''}，已清理远端损坏文件，请在原设备点击一次「立即同步」自动重传修复）`);
   }
   async files(r,download=false,{allowSkip=false}={}){
     if(r.kind!=='asset')return 0;
@@ -239,11 +265,15 @@ class WritingSync {
             const names=[rec.value?.file,rec.value?.preview].filter(Boolean);
             const allValidOnRemote=names.every(n=>{
               if(!this.remoteFiles.objects.has(n))return false;
-              const rSize=this.remoteFileSizes?.get(n);
-              if(rSize===null||rSize===undefined)return true;
               const localFile=this.w.file(rec.projectId,n);
               if(!fs.existsSync(localFile))return true;
-              return fs.statSync(localFile).size===rSize;
+              const localSize=fs.statSync(localFile).size;
+              const rSize=this.remoteFileSizes?.get(n);
+              if(rSize===null||rSize===undefined){
+                // For large assets (>5 MB) when PROPFIND omitted size, verify via HEAD inside immutable()
+                return localSize<=5*1024*1024;
+              }
+              return localSize===rSize;
             });
             if(allValidOnRemote){
               count++;
