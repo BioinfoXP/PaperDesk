@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  }
+  .dock {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 12px;
+    background: #ffffff;
+    color: #1d1d1f;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    border-radius: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+  }
+  :root[data-theme="dark"] .dock {
+    background: #252528;
+    color: #f2f2f7;
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  .main-hit {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
+  .badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: rgba(0, 122, 255, 0.12);
+    color: #007aff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  :root[data-theme="dark"] .badge {
+    background: rgba(10, 132, 255, 0.22);
+    color: #5ac8fa;
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  button {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0.78;
+    transition: background 0.12s ease, opacity 0.12s ease, color 0.12s ease;
+  }
+  button:hover {
+    opacity: 1;
+    background: rgba(0, 0, 0, 0.07);
+  }
+  :root[data-theme="dark"] button:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  button.restore:hover {
+    color: #007aff;
+    background: rgba(0, 122, 255, 0.12);
+  }
+  button.close:hover {
+    color: #ff3b30;
+    background: rgba(255, 59, 48, 0.12);
+  }
+</style>
+</head>
+<body>
+  <div class="dock">
+    <div class="main-hit" id="hit" title="点击立即展开 PDF 原文">
+      <span class="badge">PDF</span>
+      <span class="title" id="title">PDF 原文</span>
+    </div>
+    <div class="actions">
+      <button type="button" class="restore" id="restoreBtn" title="展开恢复 PDF 原文" aria-label="展开恢复">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2.5" y="2.5" width="11" height="11" rx="2" />
+        </svg>
+      </button>
+      <button type="button" class="close" id="closeBtn" title="关闭 PDF 原文" aria-label="关闭">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
+    </div>
+  </div>
+  <script>
+    const titleEl = document.getElementById("title");
+    document.getElementById("hit").addEventListener("click", () => window.pdfDock.restore());
+    document.getElementById("restoreBtn").addEventListener("click", () => window.pdfDock.restore());
+    document.getElementById("closeBtn").addEventListener("click", () => window.pdfDock.close());
+    window.pdfDock.onInit((data) => {
+      if (data?.theme) document.documentElement.dataset.theme = data.theme;
+      if (data?.title) titleEl.textContent = data.title;
+      if (data?.fullTitle) document.getElementById("hit").title = "点击立即展开：" + data.fullTitle;
+    });
+  </script>
+</body>
+</html>

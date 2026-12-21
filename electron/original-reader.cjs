@@ -3,6 +3,8 @@ const fs = require("node:fs"),
   { pathToFileURL } = require("node:url"),
   { randomUUID, createHash } = require("node:crypto");
 const { verifiedOriginal } = require("./document-files.cjs");
+let electronScreen = null;
+try { electronScreen = require("electron").screen; } catch {}
 
 const VALID_COLORS = new Set(["yellow", "green", "blue", "red"]);
 const normMatch = (s) =>
@@ -40,9 +42,33 @@ class OriginalReader {
     this.finders = /* @__PURE__ */ new Map();
     this.popups = /* @__PURE__ */ new Map();
     this.drawers = /* @__PURE__ */ new Map();
+    this.docks = /* @__PURE__ */ new Map();
+    this.dockStates = /* @__PURE__ */ new Map();
     this.currentPages = /* @__PURE__ */ new Map();
     this.translateJobs = /* @__PURE__ */ new Map();
     this.verifiedCache = /* @__PURE__ */ new Map();
+
+    const resolveDock = (event) => {
+      const entry = [...this.docks.entries()].find(
+        ([, w]) =>
+          !w.isDestroyed() &&
+          w.webContents === event.sender &&
+          event.senderFrame === w.webContents.mainFrame,
+      );
+      return entry ? { id: entry[0], dock: entry[1] } : null;
+    };
+
+    ipcMain.on("paperdesk:pdf-dock-restore", (event) => {
+      const hit = resolveDock(event);
+      if (!hit) return;
+      this.restoreFromDock(hit.id);
+    });
+
+    ipcMain.on("paperdesk:pdf-dock-close", (event) => {
+      const hit = resolveDock(event);
+      if (!hit) return;
+      this.closeDocument(hit.id);
+    });
 
     ipcMain.on("paperdesk:pdf-find", (event, value) => {
       const entry = [...this.finders.entries()].find(
@@ -689,6 +715,143 @@ class OriginalReader {
     finder.focus();
   }
 
+  repositionDocks() {
+    const mainWin = this.owner?.();
+    const dockEntries = [...this.docks.entries()].filter(([, d]) => d && !d.isDestroyed());
+    if (!dockEntries.length) return;
+    let baseX = 16;
+    let baseBottom = 720;
+    if (mainWin && !mainWin.isDestroyed()) {
+      const mb = mainWin.getBounds();
+      let left = mb.x + 14;
+      let bottom = mb.y + mb.height - 14;
+      try {
+        const wa = electronScreen?.getDisplayMatching(mb)?.workArea;
+        if (wa) {
+          left = Math.max(wa.x + 12, Math.min(left, wa.x + wa.width - 330));
+          bottom = Math.min(wa.y + wa.height - 12, bottom);
+        }
+      } catch {}
+      baseX = left;
+      baseBottom = bottom;
+    }
+    const width = 316;
+    const height = 42;
+    dockEntries.forEach(([, dock], idx) => {
+      const y = Math.max(12, baseBottom - height - idx * (height + 8));
+      try {
+        dock.setBounds({ x: baseX, y, width, height });
+      } catch {}
+    });
+  }
+
+  async dockToCorner(id, reader, docTitle) {
+    if (!reader || reader.isDestroyed()) return;
+    const prev = this.dockStates.get(id) || {};
+    const wasMaximized = !!prev.wasMaximized;
+    const popup = this.popups.get(id);
+    if (popup && !popup.isDestroyed()) popup.destroy();
+    const finder = this.finders.get(id);
+    if (finder && !finder.isDestroyed()) finder.hide();
+    const drawer = this.drawers.get(id);
+    let restoreDrawer = false;
+    if (drawer && !drawer.isDestroyed() && drawer.isVisible()) {
+      restoreDrawer = true;
+      drawer.hide();
+    }
+    this.dockStates.set(id, { ...prev, wasMaximized, restoreDrawer, docked: true });
+    // Hide the reader immediately so it doesn't sit in the Windows taskbar — lives in memory for instant 0ms restore!
+    reader.hide();
+
+    let dock = this.docks.get(id);
+    if (dock && !dock.isDestroyed()) {
+      this.repositionDocks();
+      dock.showInactive();
+      return;
+    }
+    const mainWin = this.owner?.();
+    const theme = await this.currentTheme();
+    const mb = mainWin && !mainWin.isDestroyed() ? mainWin.getBounds() : { x: 0, y: 0, width: 1200, height: 800 };
+    const idx = [...this.docks.values()].filter((w) => w && !w.isDestroyed()).length;
+    const width = 316;
+    const height = 42;
+    dock = new this.BrowserWindow({
+      parent: mainWin && !mainWin.isDestroyed() ? mainWin : undefined,
+      width,
+      height,
+      x: mb.x + 14,
+      y: Math.max(12, mb.y + mb.height - 14 - height - idx * (height + 8)),
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      show: false,
+      hasShadow: false,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        preload: path.join(__dirname, "pdf-dock-preload.cjs"),
+      },
+    });
+    this.docks.set(id, dock);
+    const onOwnerMove = () => this.repositionDocks();
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.on("move", onOwnerMove);
+      mainWin.on("resize", onOwnerMove);
+    }
+    dock.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    dock.webContents.on("will-navigate", (e) => e.preventDefault());
+    dock.on("closed", () => {
+      this.docks.delete(id);
+      if (mainWin && !mainWin.isDestroyed()) {
+        mainWin.removeListener("move", onOwnerMove);
+        mainWin.removeListener("resize", onOwnerMove);
+      }
+      this.repositionDocks();
+    });
+    await dock.loadFile(path.join(__dirname, "pdf-dock.html"));
+    if (dock.isDestroyed() || !this.dockStates.get(id)?.docked) return;
+    dock.webContents.send("paperdesk:pdf-dock-init", {
+      theme,
+      title: docTitle || "PDF 原文",
+      fullTitle: docTitle || "PDF 原文",
+    });
+    this.repositionDocks();
+    dock.showInactive();
+  }
+
+  restoreFromDock(id) {
+    const dock = this.docks.get(id);
+    if (dock && !dock.isDestroyed()) dock.destroy();
+    this.docks.delete(id);
+    const state = this.dockStates.get(id) || {};
+    this.dockStates.set(id, { ...state, docked: false });
+    const reader = this.windows.get(id);
+    if (!reader || reader.isDestroyed()) return;
+    if (reader.isMinimized()) reader.restore();
+    reader.show();
+    if (state.wasMaximized) reader.maximize();
+    reader.focus();
+    if (state.restoreDrawer) {
+      const drawer = this.drawers.get(id);
+      if (drawer && !drawer.isDestroyed()) {
+        const b = reader.getBounds();
+        const db = drawer.getBounds();
+        drawer.setBounds({
+          x: b.x + b.width - db.width - 8,
+          y: b.y + 52,
+          width: db.width,
+          height: Math.max(320, b.height - 64),
+        });
+        drawer.showInactive();
+      }
+    }
+  }
+
   async open(id, page = null) {
     const doc = this.store.get(id),
       origFile = await this.fastVerifiedOriginal(doc);
@@ -707,9 +870,13 @@ class OriginalReader {
     const existing = this.windows.get(id);
     if (existing && !existing.isDestroyed()) {
       if (page !== null) await existing.loadURL(targetUrl);
-      if (existing.isMinimized()) existing.restore();
-      existing.show();
-      existing.focus();
+      if (this.docks.has(id) || this.dockStates.get(id)?.docked) {
+        this.restoreFromDock(id);
+      } else {
+        if (existing.isMinimized()) existing.restore();
+        existing.show();
+        existing.focus();
+      }
       return { opened: true, reused: true };
     }
     const title = "PDF 原文 · " + doc.title + " · PaperDesk",
@@ -865,39 +1032,23 @@ class OriginalReader {
       const m = String(url || "").match(/#page=(\d+)/i);
       if (m) this.rememberPage(id, Number(m[1]));
     });
-    let restoreDrawer = false;
-    window.on("minimize", () => {
-      const popup = this.popups.get(id);
-      if (popup && !popup.isDestroyed()) popup.destroy();
-      const finder = this.finders.get(id);
-      if (finder && !finder.isDestroyed()) finder.hide();
-      const drawer = this.drawers.get(id);
-      if (drawer && !drawer.isDestroyed() && drawer.isVisible()) {
-        restoreDrawer = true;
-        drawer.hide();
-      } else {
-        restoreDrawer = false;
-      }
+    window.on("maximize", () => {
+      const cur = this.dockStates.get(id) || {};
+      this.dockStates.set(id, { ...cur, wasMaximized: true });
     });
-    window.on("restore", () => {
-      if (restoreDrawer) {
-        restoreDrawer = false;
-        const drawer = this.drawers.get(id);
-        if (drawer && !drawer.isDestroyed()) {
-          const b = window.getBounds();
-          const db = drawer.getBounds();
-          drawer.setBounds({
-            x: b.x + b.width - db.width - 8,
-            y: b.y + 52,
-            width: db.width,
-            height: Math.max(320, b.height - 64),
-          });
-          drawer.showInactive();
-        }
-      }
+    window.on("unmaximize", () => {
+      const cur = this.dockStates.get(id) || {};
+      if (!cur.docked) this.dockStates.set(id, { ...cur, wasMaximized: false });
+    });
+    window.on("minimize", () => {
+      this.dockToCorner(id, window, doc.title).catch(() => {});
     });
     window.on("closed", () => {
       this.cancelTranslate(id);
+      const dock = this.docks.get(id);
+      if (dock && !dock.isDestroyed()) dock.destroy();
+      this.docks.delete(id);
+      this.dockStates.delete(id);
       const finder = this.finders.get(id);
       if (finder && !finder.isDestroyed()) finder.destroy();
       const popup = this.popups.get(id);
@@ -920,6 +1071,10 @@ class OriginalReader {
   }
   closeDocument(id) {
     this.cancelTranslate(id);
+    const dock = this.docks.get(id);
+    if (dock && !dock.isDestroyed()) dock.destroy();
+    this.docks.delete(id);
+    this.dockStates.delete(id);
     const popup = this.popups.get(id);
     if (popup && !popup.isDestroyed()) popup.destroy();
     const drawer = this.drawers.get(id);
@@ -930,6 +1085,9 @@ class OriginalReader {
   }
   close() {
     for (const id of [...this.translateJobs.keys()]) this.cancelTranslate(id);
+    for (const w of this.docks.values()) if (!w.isDestroyed()) w.destroy();
+    this.docks.clear();
+    this.dockStates.clear();
     for (const w of this.popups.values()) if (!w.isDestroyed()) w.destroy();
     this.popups.clear();
     for (const w of this.drawers.values()) if (!w.isDestroyed()) w.destroy();
