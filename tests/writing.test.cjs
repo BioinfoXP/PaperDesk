@@ -525,6 +525,42 @@ test('writing sync resumes truncated object downloads via HTTP 206 Range and ded
  }finally{await remote.close();a.close();b.close();}
 });
 
+test('writing sync auto-detects truncated remote object via PROPFIND size and self-heals overwrite on original device',async()=>{
+ const remote=await dav(),a=fixture(),b=fixture();
+ const wrapSizePropfind=async(u,o={})=>{
+  const res=await fetch(u,o);
+  if((o.method||'GET')==='PROPFIND'&&u.includes('/objects/')&&res.ok){
+   let xml=await res.text();
+   // Inject <d:getcontentlength> for each stored remote object file like Jianguoyun/Nextcloud WebDAV
+   for(const [k,buf] of remote.files.entries()){
+    if(!k.includes('/objects/'))continue;
+    xml=xml.replace(`<d:href>${k}</d:href>`,`<d:href>${k}</d:href><d:propstat><d:prop><d:getcontentlength>${buf.length}</d:getcontentlength></d:prop></d:propstat>`);
+   }
+   return new Response(xml,{status:207,headers:{'Content-Type':'application/xml'}});
+  }
+  return res;
+ };
+ const sa=new WritingSync(a.w,{config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),publish:()=>{},controller:new AbortController(),request:wrapSizePropfind});
+ const sb=new WritingSync(b.w,{config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),publish:()=>{},controller:new AbortController(),request:wrapSizePropfind});
+ try{
+  const p=a.w.create({title:'Corrupted remote test'}).projectId;
+  const asset=makeAsset(a.w,p);
+  await sa.sync();
+  const objKey='/PaperDesk/manuscripts/v1/objects/'+asset.value.file;
+  const fullBytes=remote.files.get(objKey);
+  // Simulate half-uploaded corrupted file sitting on WebDAV (e.g. 14.68 MB vs 28.72 MB!)
+  remote.files.set(objKey,fullBytes.subarray(0,Math.floor(fullBytes.length/2)));
+  assert.notEqual(remote.files.get(objKey).length,fullBytes.length);
+  // Original device syncs -> must automatically detect wrong remote size and overwrite with valid full file!
+  const healed=await sa.sync();
+  assert.ok(healed.uploaded>=1,'expected original device to re-upload truncated object');
+  assert.deepEqual(remote.files.get(objKey),fullBytes);
+  // Second device now syncs cleanly with zero hash errors!
+  await sb.sync();
+  assert.deepEqual(fs.readFileSync(b.w.file(p,asset.value.file)),fullBytes);
+ }finally{await remote.close();a.close();b.close();}
+});
+
 test('no-ETag WebDAV synchronizes originals, independent chapters and recoverable same-paragraph conflicts without mixing projects',async()=>{const remote=await dav(),a=fixture(),b=fixture();const transport=()=>({config:()=>({url:remote.url,remoteFolder:'PaperDesk'}),request:(...args)=>fetch(...args),publish:()=>{},controller:new AbortController()});const sa=new WritingSync(a.w,transport()),sb=new WritingSync(b.w,transport());try{const p=a.w.create({title:'A manuscript'}).projectId,second=a.w.create({title:'B manuscript'}).projectId,asset=makeAsset(a.w,p);await sa.sync();await sb.sync();assert.equal(b.w.require(p).value.title,'A manuscript');assert.ok(fs.existsSync(b.w.file(p,asset.value.file)));const intro=a.w.require(p,'section:intro'),methods=b.w.require(p,'section:methods');a.w.save(p,intro.id,{paragraphs:[{id:intro.value.paragraphs[0].id,text:'Device A introduction'}]});b.w.save(p,methods.id,{paragraphs:[{id:methods.value.paragraphs[0].id,text:'Device B methods'}]});await sa.sync();await sb.sync();await sa.sync();assert.equal(a.w.require(p,methods.id).value.paragraphs[0].text,'Device B methods');assert.equal(b.w.require(p,intro.id).value.paragraphs[0].text,'Device A introduction');a.w.save(p,intro.id,{notes:'A concurrent thought'});b.w.save(p,intro.id,{notes:'B concurrent thought'});await sa.sync();const result=await sb.sync();assert.ok(result.conflicts>=1);assert.equal(b.w.require(p,intro.id).heads.length,2);assert.equal(b.w.require(p,intro.id).value.notes,'B concurrent thought');assert.throws(()=>b.w.save(p,intro.id,{notes:'overwrite'}),/同步冲突/);const remoteHead=b.w.require(p,intro.id).heads.find(h=>b.w.record(h).value.notes==='A concurrent thought');b.w.restore(p,intro.id,remoteHead);await sb.sync();await sa.sync();assert.equal(a.w.require(p,intro.id).heads.length,1);assert.equal(a.w.require(p,intro.id).value.notes,'A concurrent thought');assert.equal(a.w.require(second).value.title,'B manuscript');const files=[...remote.files.keys()];assert.ok(files.every(k=>k.includes('/manuscripts/v1/')));assert.ok(files.some(k=>k.endsWith('/objects/'+asset.value.file)));}finally{await remote.close();a.close();b.close();}});
 
 

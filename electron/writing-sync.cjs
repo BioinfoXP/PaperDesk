@@ -15,13 +15,41 @@ class WritingSync {
   async immutable(relative,bytes){
     const [dir,name]=relative.split('/');
     const known=this.remoteFiles?.[dir];
-    if(known?.has(name))return false;
-    const r=await this.request(this.url(relative),{method:'HEAD'});
-    await r.body?.cancel();
-    if(r.ok){known?.add(name);return false;}
-    if(r.status!==404)throw Error(`稿件同步检查失败（HTTP ${r.status}）`);
-    const put=await this.request(this.url(relative),{method:'PUT',timeoutMs:300000,headers:{'If-None-Match':'*','Content-Type':'application/octet-stream'},body:bytes});
+    const knownSize=dir==='objects'?this.remoteFileSizes?.get(name):null;
+    let overwriteCorrupted=false;
+    if(known?.has(name)){
+      if(knownSize===null||knownSize===undefined||knownSize===bytes.length){
+        return false;
+      }
+      // Remote object exists with wrong byte length (e.g. half-uploaded 14.68 MB vs valid 28.72 MB) -> self-heal!
+      overwriteCorrupted=true;
+    }else{
+      const r=await this.request(this.url(relative),{method:'HEAD'});
+      await r.body?.cancel();
+      if(r.ok){
+        const cl=Number(r.headers.get('content-length'));
+        if(!Number.isFinite(cl)||cl<=0||cl===bytes.length){
+          known?.add(name);
+          if(dir==='objects')this.remoteFileSizes?.set(name,bytes.length);
+          return false;
+        }
+        overwriteCorrupted=true;
+      }else if(r.status!==404){
+        throw Error(`稿件同步检查失败（HTTP ${r.status}）`);
+      }
+    }
+    const putHeaders=overwriteCorrupted
+      ? {'Content-Type':'application/octet-stream'}
+      : {'If-None-Match':'*','Content-Type':'application/octet-stream'};
+    let put=await this.request(this.url(relative),{method:'PUT',timeoutMs:300000,headers:putHeaders,body:bytes});
     await put.body?.cancel();
+    if(overwriteCorrupted&&!put.ok&&[409,412].includes(put.status)){
+      // Some WebDAV servers require DELETE before replacing an existing corrupted file
+      const del=await this.request(this.url(relative),{method:'DELETE'}).catch(()=>null);
+      await del?.body?.cancel().catch(()=>{});
+      put=await this.request(this.url(relative),{method:'PUT',timeoutMs:300000,headers:{'Content-Type':'application/octet-stream'},body:bytes});
+      await put.body?.cancel();
+    }
     if(!put.ok&&put.status!==412)throw Error(`稿件同步上传失败（HTTP ${put.status}）`);
     // For large binary assets (> 2 MB), verify via HEAD Content-Length first to avoid re-downloading
     // 50+ MB TIFFs on every upload (which often drops mid-stream on rate-limited WebDAV servers).
@@ -29,7 +57,11 @@ class WritingSync {
       const head=await this.request(this.url(relative),{method:'HEAD'});
       await head.body?.cancel();
       const cl=Number(head.headers.get('content-length'));
-      if(head.ok&&cl===bytes.length){known?.add(name);return true;}
+      if(head.ok&&cl===bytes.length){
+        known?.add(name);
+        if(dir==='objects')this.remoteFileSizes?.set(name,bytes.length);
+        return true;
+      }
     }
     let verified=false;
     for(let attempt=0;attempt<3;attempt++){
@@ -41,6 +73,7 @@ class WritingSync {
     }
     if(!verified)throw Error('稿件上传内容校验失败，本地内容已保留');
     known?.add(name);
+    if(dir==='objects')this.remoteFileSizes?.set(name,bytes.length);
     return true;
   }
   findLocalObject(name,expected){
@@ -118,7 +151,8 @@ class WritingSync {
     throw Error(`稿件素材哈希校验失败（${shortName}，收到 ${fmtMb(lastGot)}${expectedTotal?` / 预期 ${fmtMb(expectedTotal)}`:''}，远端文件可能上传不完整，请在原设备重新同步修复）`);
   }
   async files(r,download=false,{allowSkip=false}={}){
-    if(r.kind!=='asset')return;
+    if(r.kind!=='asset')return 0;
+    let uploadedFiles=0;
     for(const name of new Set([r.value.file,r.value.preview].filter(Boolean))){
       const file=this.w.file(r.projectId,name),expected=name.split('.')[0],token=r.projectId+'|'+name;
       if(this.validatedFiles?.has(token))continue;
@@ -151,10 +185,11 @@ class WritingSync {
         if(!fs.existsSync(file))throw Error('稿件原件缺失或损坏，已停止上传');
         const bytes=fs.readFileSync(file);
         if(hash(bytes)!==expected)throw Error('稿件原件缺失或损坏，已停止上传');
-        await this.immutable('objects/'+name,bytes);
+        if(await this.immutable('objects/'+name,bytes))uploadedFiles++;
       }
       this.validatedFiles?.add(token);
     }
+    return uploadedFiles;
   }
   async sync(){
     const allRows=this.w.store.query('SELECT revision,id FROM writing_revisions');
@@ -174,7 +209,13 @@ class WritingSync {
     // One fresh server listing per directory replaces a HEAD request per historical
     // revision. If listing is unavailable, retain the conservative per-file check.
     this.remoteFiles={};
-    for(const dir of ['commits','objects'])try{this.remoteFiles[dir]=new Set(await this.journal.directory(dir+'/'));}catch(e){this.controller?.signal.throwIfAborted();this.remoteFiles[dir]=null;}
+    this.remoteFileSizes=null;
+    try{this.remoteFiles.commits=new Set(await this.journal.directory('commits/'));}catch(e){this.controller?.signal.throwIfAborted();this.remoteFiles.commits=null;}
+    try{
+      const objSizes=await this.journal.directory('objects/',{withSizes:true});
+      this.remoteFileSizes=objSizes;
+      this.remoteFiles.objects=new Set(objSizes.keys());
+    }catch(e){this.controller?.signal.throwIfAborted();this.remoteFiles.objects=null;this.remoteFileSizes=null;}
     const local={version:1,documents:{},folders:{}};let count=0,uploaded=0,lastPublish=0;
     const reportProgress=(force=false)=>{
       const now=Date.now();
@@ -190,12 +231,21 @@ class WritingSync {
           count++;
           continue;
         }
-        // For asset revisions, skip disk re-hashing & network calls when both commit and all objects are on server.
+        // For asset revisions, skip disk re-hashing & network calls ONLY when both commit and all objects
+        // exist on server AND remote size matches local file size (otherwise self-heal corrupted remote copy!).
         if(this.remoteFiles.objects){
           try{
             const rec=this.w.record(row.revision);
             const names=[rec.value?.file,rec.value?.preview].filter(Boolean);
-            if(names.every(n=>this.remoteFiles.objects.has(n))){
+            const allValidOnRemote=names.every(n=>{
+              if(!this.remoteFiles.objects.has(n))return false;
+              const rSize=this.remoteFileSizes?.get(n);
+              if(rSize===null||rSize===undefined)return true;
+              const localFile=this.w.file(rec.projectId,n);
+              if(!fs.existsSync(localFile))return true;
+              return fs.statSync(localFile).size===rSize;
+            });
+            if(allValidOnRemote){
               count++;
               continue;
             }
@@ -213,7 +263,7 @@ class WritingSync {
         const row=pending[cursor++];
         this.controller?.signal.throwIfAborted();
         const r=this.w.record(row.revision);
-        await this.files(r);
+        uploaded+=await this.files(r);
         if(await this.immutable('commits/'+row.revision+'.json',Buffer.from(JSON.stringify(r))))uploaded++;
         count++;
         reportProgress();

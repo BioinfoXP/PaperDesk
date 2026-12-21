@@ -102,15 +102,18 @@ class DavJournal {
     if (hash(text) !== id) throw Error("不可变同步记录校验失败");
     atomicWrite(this.cacheFile(kind, id), text);
   }
-  async directory(relative = "journal/") {
+  async directory(relative = "journal/", { withSizes = false } = {}) {
     const url = this.sync.url(relative),
+      propBody = withSizes
+        ? '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>'
+        : '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
       r = await this.sync.request(url, {
         method: "PROPFIND",
         headers: {
           Depth: "1",
           "Content-Type": "application/xml; charset=utf-8",
         },
-        body: '<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+        body: propBody,
       });
     if (!r.ok)
       throw Error(
@@ -132,7 +135,8 @@ class DavJournal {
       throw Error("WebDAV 没有返回标准目录列表");
     const base = new URL(url),
       prefix = decodeURIComponent(base.pathname).replace(/\/?$/, "/"),
-      names = new Set();
+      names = new Set(),
+      sizes = new Map();
     for (const item of Array.from(
       doc.getElementsByTagNameNS("DAV:", "response"),
     )) {
@@ -165,10 +169,15 @@ class DavJournal {
       if (status && !/HTTP\/\S+\s+2\d\d\b/.test(status.textContent))
         throw Error("WebDAV 同步目录包含无法访问的版本文件");
       names.add(name);
+      if (withSizes) {
+        const lenEl = item.getElementsByTagNameNS("DAV:", "getcontentlength")[0];
+        const lenVal = lenEl ? Number(String(lenEl.textContent || "").trim()) : NaN;
+        sizes.set(name, Number.isFinite(lenVal) && lenVal >= 0 ? lenVal : null);
+      }
       if (names.size > 50000)
         throw Error("同步历史过多，请联系维护者整理历史后继续");
     }
-    return [...names].sort();
+    return withSizes ? sizes : [...names].sort();
   }
   async ensureDirectory() {
     const r = await this.sync.request(this.sync.url("journal/"), {
