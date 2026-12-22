@@ -1,31 +1,39 @@
 .folder-tree-row {
   position: relative;
-  padding-right: 25px;
 }
 .folder-actions-button {
   position: absolute;
-  right: 4px;
-  top: 7px;
-  width: 25px;
-  height: 25px;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
   border-radius: 5px;
-  color: #819578;
-  background: #f1f5ef;
-  opacity: 0.55;
-  pointer-events: auto;
-  transition: opacity 0.12s;
+  color: #636366;
+  background: rgba(0, 0, 0, 0.06);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, background-color 0.12s ease;
 }
 .folder-tree-row:hover .folder-actions-button,
-.folder-tree-row:focus-within .folder-actions-button {
+.folder-tree-row:has(:focus-visible) .folder-actions-button,
+.folder-actions-button:focus-visible,
+.folder-actions-button[aria-expanded="true"] {
   opacity: 1;
   pointer-events: auto;
 }
+.folder-tree-row:hover .folder-count,
+.folder-tree-row:has(:focus-visible) .folder-count,
+.folder-tree-row:has(.folder-actions-button[aria-expanded="true"]) .folder-count {
+  opacity: 0;
+}
 .folder-tree-row.active .folder-actions-button {
-  background: #dfeadd;
+  background: rgba(0, 122, 255, 0.14);
+  color: #0066d6;
 }
 .folder-actions-button:hover {
-  background: #d8e5cf !important;
-  color: #396a44;
+  background: rgba(0, 0, 0, 0.11) !important;
+  color: #1d1d1f;
 }
 .folder-context-menu {
   position: fixed;

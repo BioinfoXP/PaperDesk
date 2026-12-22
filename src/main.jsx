@@ -230,9 +230,22 @@ function App() {
         ),
       ),
     ),
+    [sidebarWidth, setSidebarWidth] = useState(() =>
+      Math.max(
+        185,
+        Math.min(
+          380,
+          Number(readLayout("paperdesk-sidebar-width", 242)) || 242,
+        ),
+      ),
+    ),
     [noteOpen, setNoteOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [updateState, setUpdateState] = useState(null);
+  const activeSidebarWidth = Math.min(
+    sidebarWidth,
+    Math.max(185, Math.floor(viewportWidth * 0.32)),
+  );
   const libraryWidth = Math.min(
     navigationWidth,
     Math.max(240, Math.floor(viewportWidth * 0.28)),
@@ -243,6 +256,12 @@ function App() {
       JSON.stringify(navigationWidth),
     );
   }, [navigationWidth]);
+  useEffect(() => {
+    localStorage.setItem(
+      "paperdesk-sidebar-width",
+      JSON.stringify(sidebarWidth),
+    );
+  }, [sidebarWidth]);
   useEffect(() => {
     localStorage.setItem("paperdesk-sort", JSON.stringify(sort));
   }, [sort]);
@@ -721,7 +740,11 @@ function App() {
         </div>,
         document.body,
       )}
-      <aside className="sidebar" aria-label="工作空间导航">
+      <aside
+        className="sidebar"
+        aria-label="工作空间导航"
+        style={sidebarCollapsed ? undefined : { width: activeSidebarWidth }}
+      >
         <div className="sidebar-heading">
           <div className="brand">
             <span className="brand-mark">
@@ -1064,6 +1087,29 @@ function App() {
           </button>
         </div>
       </aside>
+      {!sidebarCollapsed && (
+        <div
+          className="resize-handle sidebar-resize-handle"
+          role="separator"
+          aria-label="调整左侧分类栏宽度"
+          aria-orientation="vertical"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+              e.preventDefault();
+              setSidebarWidth((w) =>
+                Math.max(
+                  185,
+                  Math.min(380, w + (e.key === "ArrowLeft" ? -16 : 16)),
+                ),
+              );
+            }
+          }}
+          onPointerDown={(e) =>
+            dragResize(e, setSidebarWidth, activeSidebarWidth, 185, 380)
+          }
+        />
+      )}
       {!libraryHidden && (
         <>
           <section

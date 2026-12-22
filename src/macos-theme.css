@@ -235,7 +235,7 @@ body,
 .sidebar-section-label,
 .folder-label {
   color: #86868b !important;
-  font-size: 11px !important;
+  font-size: calc(11px * var(--sidebar-scale, var(--text-scale))) !important;
   font-weight: 600 !important;
   letter-spacing: 0.02em !important;
 }
@@ -305,6 +305,17 @@ body,
 }
 .resize-handle {
   background: transparent !important;
+}
+.sidebar-resize-handle {
+  width: 6px !important;
+  margin-left: -3px;
+  margin-right: -3px;
+  z-index: 6;
+}
+.sidebar-resize-handle:hover:after,
+.sidebar-resize-handle:focus-visible:after {
+  background: var(--mac-blue) !important;
+  opacity: 0.75 !important;
 }
 .search {
   background: var(--mac-fill) !important;
@@ -943,6 +954,18 @@ select:focus {
 :root[data-theme="dark"] .folder-tree-row.active svg {
   color: #409cff !important;
 }
+:root[data-theme="dark"] .folder-actions-button {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #d1d1d6 !important;
+}
+:root[data-theme="dark"] .folder-tree-row.active .folder-actions-button {
+  background: rgba(10, 132, 255, 0.24) !important;
+  color: #64b5ff !important;
+}
+:root[data-theme="dark"] .folder-actions-button:hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+}
 
 :root[data-theme="dark"] .library-pane,
 :root[data-theme="dark"] .library-footer {
@@ -1281,9 +1304,9 @@ select:focus {
   gap: 1px;
 }
 .sidebar .nav-item.compact {
-  min-height: 30px;
-  padding: 5px 10px;
-  font-size: 12.5px;
+  min-height: calc(28px * var(--sidebar-scale, var(--text-scale)));
+  padding: 4px 8px;
+  font-size: calc(12.5px * var(--sidebar-scale, var(--text-scale)));
 }
 .sidebar .nav-item.drag-over,
 .folder-tree-row.drag-over {

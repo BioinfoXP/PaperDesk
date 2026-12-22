@@ -14,15 +14,14 @@ body,
   background: #f6f8f4;
 }
 .sidebar {
-  width: clamp(224px, 15.5vw, 258px);
+  width: clamp(232px, 16vw, 268px);
   height: 100%;
   min-height: 0;
-  padding: 0 10px;
+  padding: 0 7px;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: #f1f5ef;
   border-right: 1px solid #dee6db;
-  transition: width 0.18s ease;
 }
 .sidebar-heading {
   display: flex;
@@ -74,9 +73,18 @@ body,
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   padding: 2px 0 18px;
+}
+.sidebar-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb {
+  background: rgba(120, 120, 128, 0.28);
+  border-radius: 999px;
+}
+.sidebar-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
 .sidebar-scroll:focus-visible {
   outline: 1px solid #9db693;
@@ -92,11 +100,11 @@ body,
   line-height: 1.5;
 }
 .sidebar .nav-item {
-  min-height: 35px;
+  min-height: calc(32px * var(--sidebar-scale, var(--text-scale)));
   margin: 1.5px 0;
-  padding: 7px 10px;
+  padding: 6px 8px;
   font-size: calc(13px * var(--sidebar-scale, var(--text-scale)));
-  gap: 8px;
+  gap: 7px;
   border-radius: 8px;
   line-height: 1.35;
   color: #5f735e;
@@ -157,10 +165,10 @@ body,
 .folder-tree-row {
   display: flex;
   align-items: center;
-  min-height: 33px;
-  padding-left: calc(2px + var(--folder-depth) * 10px);
+  min-height: calc(29px * var(--sidebar-scale, var(--text-scale)));
+  padding-left: calc(1px + var(--folder-depth) * 10px);
   border-radius: 7px;
-  margin: 1.5px 0;
+  margin: 1px 0;
   min-width: 0;
 }
 .folder-tree-row:hover {
@@ -169,12 +177,16 @@ body,
 .folder-tree-row.active {
   background: #dfeadd;
 }
-.folder-expander,
-.folder-expander-placeholder {
-  width: 18px;
-  height: 26px;
+.folder-expander {
+  width: 15px;
+  height: 24px;
   flex-shrink: 0;
   color: #8c9e82;
+}
+.folder-expander-placeholder {
+  width: 7px;
+  height: 24px;
+  flex-shrink: 0;
 }
 .folder-expander:hover {
   color: #335e3b;
@@ -184,12 +196,12 @@ body,
   min-width: 0;
   justify-content: flex-start;
   text-align: left;
-  gap: 7px;
-  min-height: 33px;
-  padding: 5px 6px 5px 1px;
+  gap: 5px;
+  min-height: calc(28px * var(--sidebar-scale, var(--text-scale)));
+  padding: 3px 4px 3px 2px;
   color: #607657;
   font-size: calc(13px * var(--sidebar-scale, var(--text-scale)));
-  line-height: 1.4;
+  line-height: 1.35;
 }
 .folder-select[aria-current="page"] {
   color: #2c684b;
@@ -199,6 +211,7 @@ body,
   flex: 1;
   min-width: 0;
   display: block;
+  font-size: inherit;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -208,7 +221,7 @@ body,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: calc(10.5px * var(--sidebar-scale, var(--text-scale)));
   color: #8b9a83;
   font-weight: 400;
 }
@@ -216,8 +229,10 @@ body,
   font-size: calc(11px * var(--sidebar-scale, var(--text-scale)));
   color: #8b9d80;
   flex-shrink: 0;
-  min-width: 18px;
+  min-width: 14px;
+  padding-right: 3px;
   text-align: right;
+  transition: opacity 0.12s ease;
 }
 .folder-search {
   display: flex;
@@ -317,7 +332,7 @@ body,
   color: #9bad90;
 }
 .sidebar-collapsed .sidebar {
-  width: 68px;
+  width: 68px !important;
   padding: 0 8px;
 }
 .sidebar-collapsed .sidebar-heading {

@@ -189,9 +189,9 @@ export function SidebarTree({
                   onClick={() => toggle(f.folder)}
                 >
                   {open ? (
-                    <ChevronDown size={14} />
+                    <ChevronDown size={12} />
                   ) : (
-                    <ChevronRight size={14} />
+                    <ChevronRight size={12} />
                   )}
                 </button>
               ) : (
@@ -204,7 +204,7 @@ export function SidebarTree({
                 aria-current={active ? "page" : undefined}
                 onClick={() => onSelect(f.folder)}
               >
-                {active ? <FolderOpen size={16} /> : <Folder size={16} />}
+                {active ? <FolderOpen size={14} /> : <Folder size={14} />}
                 <span className="folder-name">
                   {f.name || f.folder}
                   {query && f.depth > 0 && (
@@ -223,7 +223,7 @@ export function SidebarTree({
                 aria-expanded={menu?.path === f.folder}
                 onClick={(e) => openMenu(e, f.folder)}
               >
-                <MoreHorizontal size={16} />
+                <MoreHorizontal size={14} />
               </button>
             </div>
           );
