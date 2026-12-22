@@ -637,14 +637,14 @@ body,
   scrollbar-gutter: stable;
 }
 .article-heading {
-  padding: 26px clamp(20px, 2.5cqw, 40px) 0;
+  padding: 16px clamp(16px, 2cqw, 28px) 0;
 }
 .compact-reading .article-heading h1 {
-  font-size: clamp(22px, calc(24px * var(--text-scale)), 32px);
-  line-height: 1.5;
-  letter-spacing: -0.55px;
-  margin-top: 14px;
-  margin-bottom: 14px;
+  font-size: clamp(20px, calc(23px * var(--text-scale)), 30px);
+  line-height: 1.38;
+  letter-spacing: -0.5px;
+  margin-top: 8px;
+  margin-bottom: 10px;
   color: #2d4937;
 }
 .article-kicker {
@@ -675,22 +675,22 @@ body,
 }
 .article-toolbar {
   height: auto;
-  min-height: 57px;
-  gap: 12px;
+  min-height: 44px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 5px 0 0;
+  padding: 2px 0 0;
 }
 .segmented {
-  min-height: 48px;
-  gap: 20px;
+  min-height: 40px;
+  gap: 16px;
   flex-wrap: wrap;
   align-items: stretch;
 }
 .segmented button {
-  min-height: 48px;
+  min-height: 40px;
   height: auto;
   font-size: calc(13px * var(--text-scale));
-  gap: 7px;
+  gap: 6px;
 }
 .toolbar-right {
   min-height: 40px;
@@ -710,8 +710,8 @@ body,
   min-height: 32px;
 }
 .compact-reading .figure-toolbar {
-  padding: 24px clamp(20px, 2.5cqw, 40px) 18px;
-  gap: 12px;
+  padding: 12px clamp(16px, 2cqw, 28px) 10px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 .figure-toolbar > div:first-child {
@@ -733,23 +733,23 @@ body,
   min-height: 31px;
 }
 .figure-feed {
-  padding: 0 clamp(20px, 2.5cqw, 40px) 24px;
+  padding: 0 clamp(16px, 2cqw, 28px) 20px;
   min-width: 0;
 }
 .figure-jumpbar {
-  padding: 0 0 9px;
-  margin-bottom: 14px;
-  gap: 7px;
+  padding: 0 0 8px;
+  margin-bottom: 10px;
+  gap: 6px;
   scrollbar-width: thin;
 }
 .figure-jumpbar button {
   font-size: calc(12px * var(--text-scale));
-  padding: 7px 11px;
+  padding: 5px 10px;
   border-radius: 7px;
 }
 .figure-overview {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 265px), 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 14px;
 }
 .overview-card {
   border-radius: 12px;
@@ -778,9 +778,9 @@ body,
   color: #5e9261;
 }
 .overview-card .figure-image-wrap {
-  height: 270px;
-  min-height: 220px;
-  padding: 17px;
+  height: 228px;
+  min-height: 190px;
+  padding: 12px;
   overflow: hidden;
 }
 .overview-card footer {

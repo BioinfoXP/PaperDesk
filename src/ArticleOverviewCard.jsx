@@ -125,16 +125,20 @@ export function ArticleOverviewCard({ doc, onUpdated, notify }) {
         </div>
       )}
 
-      {ov && expanded && (
-        <div className="article-overview-grid">
-          {OVERVIEW_SECTIONS.filter(([k]) => ov[k]).map(([k, title]) => (
-            <article key={k} className="article-overview-item">
-              <h4>{title}</h4>
-              <p>{ov[k]}</p>
-            </article>
-          ))}
-        </div>
-      )}
+      {ov && expanded && (() => {
+        const items = OVERVIEW_SECTIONS.filter(([k]) => ov[k]);
+        if (!items.length) return null;
+        return (
+          <div className="article-overview-grid" data-count={items.length}>
+            {items.map(([k, title]) => (
+              <article key={k} className="article-overview-item">
+                <h4>{title}</h4>
+                <p>{ov[k]}</p>
+              </article>
+            ))}
+          </div>
+        );
+      })()}
     </section>
   );
 }

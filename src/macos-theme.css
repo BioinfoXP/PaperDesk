@@ -1833,18 +1833,19 @@ select:focus {
    Article AI Overview, Command Palette (Ctrl+K), Batch Queue, Statusbar & Watch
    ============================================================================ */
 .article-overview-card {
-  margin: 0 0 18px;
-  padding: 12px 16px;
-  border-radius: 13px;
+  margin: 10px clamp(16px, 2cqw, 28px) 6px;
+  padding: 10px 14px;
+  border-radius: 12px;
   border: 1px solid var(--mac-hairline-strong);
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.88);
   box-shadow: var(--mac-shadow-card);
+  container-type: inline-size;
 }
 .article-overview-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
 }
 .article-overview-toggle {
   border: 0 !important;
@@ -1855,7 +1856,7 @@ select:focus {
   align-items: center;
   gap: 6px;
   color: var(--mac-text);
-  font-size: 13.5px;
+  font-size: calc(13.5px * var(--text-scale, 1));
   cursor: pointer;
 }
 .article-overview-toggle small {
@@ -1868,54 +1869,69 @@ select:focus {
   gap: 8px;
 }
 .article-overview-live {
-  margin-top: 10px;
-  padding: 10px 12px;
+  margin-top: 8px;
+  padding: 8px 11px;
   border-radius: 9px;
   background: var(--mac-blue-soft);
   color: var(--mac-text-2);
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--text-scale, 1));
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .article-overview-tldr {
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
   background: rgba(0, 122, 255, 0.06);
   border-left: 3px solid var(--mac-blue);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 .article-overview-tldr p {
   margin: 0;
-  font-size: 13.5px;
-  line-height: 1.65;
+  font-size: calc(13px * var(--text-scale, 1));
+  line-height: 1.58;
   color: var(--mac-text);
 }
 .article-overview-grid {
-  margin-top: 12px;
+  margin-top: 8px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+.article-overview-grid[data-count="1"] {
+  grid-template-columns: 1fr;
+}
+.article-overview-grid > .article-overview-item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+@container (max-width: 560px) {
+  .article-overview-grid {
+    grid-template-columns: 1fr;
+  }
+  .article-overview-grid > .article-overview-item:last-child:nth-child(odd) {
+    grid-column: auto;
+  }
 }
 .article-overview-item {
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
   border: 1px solid var(--mac-hairline);
   background: rgba(118, 118, 128, 0.04);
 }
 .article-overview-item h4 {
-  margin: 0 0 6px;
-  font-size: 12.5px;
+  margin: 0 0 4px;
+  font-size: calc(12.5px * var(--text-scale, 1));
   color: var(--mac-blue);
   font-weight: 600;
 }
 .article-overview-item p {
   margin: 0;
-  font-size: 12.8px;
-  line-height: 1.65;
+  font-size: calc(12.5px * var(--text-scale, 1));
+  line-height: 1.56;
   color: var(--mac-text-2);
   white-space: pre-wrap;
 }
