@@ -41,15 +41,15 @@
 
 <div align="center">
 
-<a href="https://bioinfoxp.github.io/PaperDesk/" title="点击在线播放 PaperDesk v0.8.13 1080p 60fps 功能演示宣传片（01:29）">
-  <img src="docs/media/video-cover.png" alt="PaperDesk v0.8.13 功能演示宣传片封面" width="100%" />
+<a href="https://bioinfoxp.github.io/PaperDesk/" title="点击在线播放 PaperDesk 1080p 60fps 功能演示宣传片（01:29）">
+  <img src="docs/media/video-cover.png" alt="PaperDesk 功能演示宣传片封面" width="100%" />
 </a>
 
 <p>
   <sub>
     🎬 <a href="https://bioinfoxp.github.io/PaperDesk/"><strong>点击直接在线播放（01:29 · 1080p 60fps · 支持倍速与章节跳转）</strong></a>
     &nbsp;|&nbsp;
-    ⬇️ <a href="https://github.com/BioinfoXP/PaperDesk/raw/master/docs/media/PaperDesk-v0.8.13-intro-zh.mp4"><strong>直接下载 MP4 原片</strong></a>
+    ⬇️ <a href="https://github.com/BioinfoXP/PaperDesk/raw/master/docs/media/PaperDesk-intro-zh.mp4"><strong>直接下载 MP4 原片</strong></a>
   </sub>
 </p>
 
@@ -60,7 +60,7 @@
 
 | 时间段 | 章节 | 演示内容 |
 | :---: | :--- | :--- |
-| `00:00 – 00:07` | **开场导览 · v0.8.13** | Local-First 科研文献与写作工作台定位与核心模块全景 |
+| `00:00 – 00:07` | **开场导览 · 全景概览** | Local-First 科研文献与写作工作台定位与核心模块全景 |
 | `00:07 – 00:17` | **01 · 现代文献库与自动化** | 三态进度、多标签筛选、补充材料自动挂靠、查重合并、DOI 补全与监控入库 |
 | `00:17 – 00:28` | **02 · 整篇速读与逐图精读** | 五维整篇 AI 速读、后台解析队列、自动提取高清 Figure 与结论前置 A–Z 逐子图核对 |
 | `00:28 – 00:38` | **03 · PDF 划词翻译与荧光笔** | 页码记忆、可拖动悬浮条、`Ctrl+T` 秒级流式翻译一键存笔记、`Ctrl+H` 四色高亮与 FTS5 检索 |
