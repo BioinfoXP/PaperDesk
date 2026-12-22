@@ -14,7 +14,7 @@ body,
   background: #f6f8f4;
 }
 .sidebar {
-  width: clamp(212px, 14vw, 240px);
+  width: clamp(224px, 15.5vw, 258px);
   height: 100%;
   min-height: 0;
   padding: 0 10px;
@@ -44,7 +44,7 @@ body,
   border-radius: 10px 10px 10px 3px;
 }
 .brand-word {
-  font-size: clamp(18px, calc(20px * var(--text-scale)), 23px);
+  font-size: clamp(16px, calc(18px * var(--sidebar-scale, var(--text-scale))), 20px);
   min-width: 0;
   line-height: 1.25;
   white-space: nowrap;
@@ -84,21 +84,21 @@ body,
   border-radius: 8px;
 }
 .sidebar .nav-label {
-  font-size: calc(12px * var(--text-scale));
-  letter-spacing: 0.8px;
+  font-size: calc(11.5px * var(--sidebar-scale, var(--text-scale)));
+  letter-spacing: 0.6px;
   color: #80917b;
-  padding: 0 12px;
-  margin: 0 0 8px;
-  line-height: 1.6;
+  padding: 0 10px;
+  margin: 0 0 6px;
+  line-height: 1.5;
 }
 .sidebar .nav-item {
-  min-height: 42px;
-  margin: 2px 0;
-  padding: 10px 12px;
-  font-size: calc(14px * var(--text-scale));
-  gap: 10px;
+  min-height: 35px;
+  margin: 1.5px 0;
+  padding: 7px 10px;
+  font-size: calc(13px * var(--sidebar-scale, var(--text-scale)));
+  gap: 8px;
   border-radius: 8px;
-  line-height: 1.4;
+  line-height: 1.35;
   color: #5f735e;
   overflow: hidden;
 }
@@ -114,10 +114,10 @@ body,
 .sidebar .nav-item .nav-count {
   margin-left: auto;
   flex-shrink: 0;
-  padding: 2px 6px;
-  min-width: 24px;
+  padding: 1px 5px;
+  min-width: 22px;
   text-align: center;
-  font-size: calc(12px * var(--text-scale));
+  font-size: calc(11.5px * var(--sidebar-scale, var(--text-scale)));
   color: #7d9175;
 }
 .sidebar .nav-item.selected {
@@ -157,10 +157,10 @@ body,
 .folder-tree-row {
   display: flex;
   align-items: center;
-  min-height: 39px;
+  min-height: 33px;
   padding-left: calc(2px + var(--folder-depth) * 10px);
   border-radius: 7px;
-  margin: 2px 0;
+  margin: 1.5px 0;
   min-width: 0;
 }
 .folder-tree-row:hover {
@@ -172,7 +172,7 @@ body,
 .folder-expander,
 .folder-expander-placeholder {
   width: 18px;
-  height: 29px;
+  height: 26px;
   flex-shrink: 0;
   color: #8c9e82;
 }
@@ -185,11 +185,11 @@ body,
   justify-content: flex-start;
   text-align: left;
   gap: 7px;
-  min-height: 39px;
-  padding: 7px 7px 7px 1px;
+  min-height: 33px;
+  padding: 5px 6px 5px 1px;
   color: #607657;
-  font-size: calc(14px * var(--text-scale));
-  line-height: 1.5;
+  font-size: calc(13px * var(--sidebar-scale, var(--text-scale)));
+  line-height: 1.4;
 }
 .folder-select[aria-current="page"] {
   color: #2c684b;
@@ -213,7 +213,7 @@ body,
   font-weight: 400;
 }
 .folder-count {
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(11px * var(--sidebar-scale, var(--text-scale)));
   color: #8b9d80;
   flex-shrink: 0;
   min-width: 18px;
@@ -237,26 +237,26 @@ body,
 .folder-search input {
   width: 100%;
   min-width: 0;
-  padding: 8px 0;
-  font-size: calc(12px * var(--text-scale));
+  padding: 6px 0;
+  font-size: calc(12px * var(--sidebar-scale, var(--text-scale)));
   background: transparent;
   border: 0;
   outline-offset: 0;
 }
 .sidebar .nav-hint {
-  font-size: calc(12px * var(--text-scale));
-  padding: 8px 12px;
-  line-height: 1.7;
+  font-size: calc(12px * var(--sidebar-scale, var(--text-scale)));
+  padding: 6px 10px;
+  line-height: 1.6;
   color: #91a087;
 }
 .sidebar-tags {
-  margin: 22px 8px 0;
+  margin: 18px 8px 0;
 }
 .sidebar-tags summary {
-  font-size: calc(12px * var(--text-scale));
+  font-size: calc(12px * var(--sidebar-scale, var(--text-scale)));
   color: #7f9274;
   cursor: pointer;
-  padding: 6px 3px;
+  padding: 5px 3px;
 }
 .sidebar-tags summary > span {
   float: right;
@@ -266,16 +266,16 @@ body,
 .sidebar .tag-cloud {
   max-height: none;
   overflow: visible;
-  padding: 9px 0;
-  gap: 6px;
+  padding: 8px 0;
+  gap: 5px;
 }
 .sidebar .tag-cloud button {
-  font-size: calc(12px * var(--text-scale));
+  font-size: calc(11.5px * var(--sidebar-scale, var(--text-scale)));
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 5px 8px;
+  padding: 4px 8px;
   border-radius: 6px;
   background: #e5eddf;
   color: #778e6b;
@@ -283,19 +283,19 @@ body,
 .sidebar-bottom {
   flex-shrink: 0;
   margin: 0;
-  padding: 8px 0 10px;
+  padding: 6px 0 8px;
   border-top: 1px solid #dce5d6;
   background: #f1f5ef;
   min-width: 0;
 }
 .sidebar .local-badge {
-  padding: 7px 12px 10px;
+  padding: 5px 10px 7px;
   margin: 0;
   border: 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: calc(11px * var(--text-scale));
+  font-size: calc(11px * var(--sidebar-scale, var(--text-scale)));
   font-weight: 400;
   color: #829679;
   line-height: 1.5;

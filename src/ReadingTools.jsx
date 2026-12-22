@@ -44,12 +44,20 @@ export function RichText({ value }) {
     </div>
   );
 }
+const FONT_SIZE_OPTIONS = [11, 12, 13, 14, 15, 16, 17, 18, 20];
+function parseFontSizePx(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 14;
+  // Support both numeric px values (11..20) and legacy scale multipliers (0.75..1.6 -> px)
+  const px = n >= 10 ? Math.round(n) : Math.round(n * 14);
+  return Math.max(11, Math.min(20, px));
+}
 export function FontControls() {
-  const read = () => {
+  const readPx = () => {
     try {
-      return Number(localStorage.getItem("paperdesk-font-scale")) || 1;
+      return parseFontSizePx(localStorage.getItem("paperdesk-font-scale"));
     } catch {
-      return 1;
+      return 14;
     }
   };
   const readTheme = () => {
@@ -59,13 +67,16 @@ export function FontControls() {
       return "light";
     }
   };
-  const [scale, setScale] = useState(read);
+  const [fontPx, setFontPx] = useState(readPx);
   const [theme, setTheme] = useState(readTheme);
   useEffect(() => {
     const apply = () => {
-      const value = read();
-      setScale(value);
-      document.documentElement.style.setProperty("--text-scale", String(value));
+      const px = readPx();
+      const scale = Number((px / 14).toFixed(4));
+      const sidebarScale = Number(Math.min(1.06, Math.max(0.78, scale)).toFixed(4));
+      setFontPx(px);
+      document.documentElement.style.setProperty("--text-scale", String(scale));
+      document.documentElement.style.setProperty("--sidebar-scale", String(sidebarScale));
     };
     apply();
     window.addEventListener("paperdesk-font-change", apply);
@@ -94,16 +105,19 @@ export function FontControls() {
         字号
         <select
           aria-label="界面字号"
-          value={scale}
+          value={String(fontPx)}
           onChange={(e) => {
-            localStorage.setItem("paperdesk-font-scale", e.target.value);
+            const px = parseFontSizePx(e.target.value);
+            localStorage.setItem("paperdesk-font-scale", String(px));
             window.dispatchEvent(new Event("paperdesk-font-change"));
-            api?.setPreference?.("uiFontScale", e.target.value).catch?.(() => {});
+            api?.setPreference?.("uiFontScale", String(px)).catch?.(() => {});
           }}
         >
-          <option value="1">标准</option>
-          <option value="1.12">大</option>
-          <option value="1.25">特大</option>
+          {FONT_SIZE_OPTIONS.map((px) => (
+            <option key={px} value={String(px)}>
+              {px}px
+            </option>
+          ))}
         </select>
       </label>
       <label className="font-controls">

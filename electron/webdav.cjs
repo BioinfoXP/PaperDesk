@@ -436,8 +436,12 @@ class WebDAVSync {
       if (["light", "dark", "auto"].includes(bundle.prefs.uiTheme)) {
         this.store.pref("uiTheme", bundle.prefs.uiTheme);
       }
-      if (["1", "1.12", "1.25"].includes(String(bundle.prefs.uiFontScale))) {
-        this.store.pref("uiFontScale", String(bundle.prefs.uiFontScale));
+      if (bundle.prefs.uiFontScale !== undefined) {
+        const s = String(bundle.prefs.uiFontScale).trim();
+        const n = Number(s);
+        if ((Number.isInteger(n) && n >= 10 && n <= 24) || (Number.isFinite(n) && n >= 0.7 && n <= 1.6)) {
+          this.store.pref("uiFontScale", s);
+        }
       }
       if (["compact", "detailed"].includes(bundle.prefs.uiSummaryMode)) {
         this.store.pref("uiSummaryMode", bundle.prefs.uiSummaryMode);

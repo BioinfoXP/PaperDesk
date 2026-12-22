@@ -1429,8 +1429,11 @@ async function start() {
         if (!["light", "dark", "auto"].includes(String(value))) throw Error("不支持的主题设置");
         store.pref(key, String(value));
       } else if (key === "uiFontScale") {
-        const s = String(value);
-        if (!["1", "1.12", "1.25"].includes(s)) throw Error("不支持的字号设置");
+        const s = String(value).trim();
+        const n = Number(s);
+        const validPx = Number.isInteger(n) && n >= 10 && n <= 24;
+        const validLegacy = Number.isFinite(n) && n >= 0.7 && n <= 1.6;
+        if (!validPx && !validLegacy) throw Error("不支持的字号设置");
         store.pref(key, s);
       } else if (key === "uiSummaryMode") {
         const s = String(value);
