@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PaperDesk · 全景功能演示视频（1080p · 60fps）</title>
-  <meta name="description" content="PaperDesk — Local-First 科研文献管理与结论前置逐图精读工作台，3 分 56 秒 1080p 60fps 全景功能演示。" />
+  <title>PaperDesk v0.8.13 · 功能演示宣传片（1080p · 60fps）</title>
+  <meta name="description" content="PaperDesk v0.8.13 — Local-First 科研文献管理与结论前置逐图精读工作台，1 分 29 秒 1080p 60fps 功能演示。" />
   <link rel="icon" type="image/png" href="media/icon.png" />
   <style>
     :root {
@@ -285,7 +285,7 @@
         </div>
       </a>
       <div class="nav-actions">
-        <a class="btn" href="media/PaperDesk-v0.8.0-intro-zh.mp4" download>⬇ 下载 MP4 原片</a>
+        <a class="btn" href="media/PaperDesk-v0.8.13-intro-zh.mp4" download>⬇ 下载 MP4 原片</a>
         <a class="btn" href="https://github.com/BioinfoXP/PaperDesk" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
         <a class="btn primary" href="https://github.com/BioinfoXP/PaperDesk/releases/latest" target="_blank" rel="noopener">下载 Windows 免安装版</a>
       </div>
@@ -295,8 +295,8 @@
   <main>
     <div class="hero-head">
       <div>
-        <h1>🎬 PaperDesk 全景功能演示视频</h1>
-        <p>1080p · 60fps · 03:56 中文配音 · 点击下方任意章节可一键空降播放</p>
+        <h1>🎬 PaperDesk v0.8.13 功能演示宣传片</h1>
+        <p>1080p · 60fps · 01:29 中文配音 · 点击下方任意章节可一键跳转播放</p>
       </div>
       <div class="speed-group" aria-label="播放倍速">
         <span>倍速</span>
@@ -310,7 +310,7 @@
 
     <div class="player-shell">
       <video id="demoVideo" controls playsinline preload="metadata" poster="media/video-cover.png">
-        <source src="media/PaperDesk-v0.8.0-intro-zh.mp4" type="video/mp4" />
+        <source src="media/PaperDesk-v0.8.13-intro-zh.mp4" type="video/mp4" />
         您的浏览器暂不支持 HTML5 视频播放，请点击右上角「下载 MP4 原片」观看。
       </video>
     </div>
@@ -333,18 +333,15 @@
 
   <script>
     const CHAPTERS = [
-      { start: 0,   label: "00:00", title: "开场全景导览", desc: "Local-First 科研定位与 9 大核心模块全景" },
-      { start: 18,  label: "00:18", title: "01 · 现代文献库管理", desc: "macOS 极简界面、三态阅读状态、智能视图与多标签筛选" },
-      { start: 38,  label: "00:38", title: "02 · 查重合并与自动化", desc: "DOI/标题查重无损合并、Watch Folder 与 BibTeX/Obsidian 导出" },
-      { start: 57,  label: "00:57", title: "03 · 整篇 AI 速读与队列", desc: "五维结构化整篇 AI 速读卡片与多篇后台批量解析队列" },
-      { start: 75,  label: "01:15", title: "04 · 结论前置逐图精读", desc: "自动提取高清 Figure、核心结论前置、A–Z 排序与裁切校正" },
-      { start: 96,  label: "01:36", title: "05 · PDF 划词翻译与荧光笔", desc: "页码记忆、Ctrl+T 悬浮流式翻译、四色荧光笔护原件" },
-      { start: 119, label: "01:59", title: "06 · 单图 AI 深度问答", desc: "独立多轮对话、附带原图/图注/正文、支持粘贴局部截图追问" },
-      { start: 139, label: "02:19", title: "07 · 跨文献多轮综合问答", desc: "最多勾选 20 篇横向对比，结论标注 [文献1] 出处" },
-      { start: 159, label: "02:39", title: "08 · DeepSeek V4 与多模型", desc: "deepseek-flash 视觉 + deepseek-v4-pro 推理与分任务路由" },
-      { start: 186, label: "03:06", title: "09 · 独立学术写作工作台", desc: "主图/补图驱动分章成稿、Crossref/PubMed 核验引文与导出 Word" },
-      { start: 207, label: "03:27", title: "10 · Ctrl+K · 深色 · WebDAV", desc: "全局命令面板、Apple Graphite 深色模式与 WebDAV 三方合并" },
-      { start: 226, label: "03:46", title: "尾声 · 本地优先与开源", desc: "数据全留本机，开源地址与免费使用说明" }
+      { start: 0,  label: "00:00", title: "开场导览 · v0.8.13", desc: "Local-First 科研文献与写作工作台全景概览" },
+      { start: 7,  label: "00:07", title: "01 · 现代文献库与自动化", desc: "三态进度、多标签筛选、补充材料挂靠、查重合并与 DOI 补全" },
+      { start: 17, label: "00:17", title: "02 · 整篇速读与逐图精读", desc: "五维整篇 AI 速读、后台解析队列、结论前置 A–Z 逐子图核对" },
+      { start: 28, label: "00:28", title: "03 · PDF 划词翻译与荧光笔", desc: "页码记忆、可拖动悬浮条、Ctrl+T 秒译存笔记、Ctrl+H 四色高亮" },
+      { start: 38, label: "00:38", title: "04 · 单图与跨文献 AI 问答", desc: "单图截图追问、最多 20 篇横向对比、高亮带入并标明出处" },
+      { start: 49, label: "00:49", title: "05 · DeepSeek V4 与多模型", desc: "官方实时同步模型、视觉与推理自动分流、兼容 ChatGPT/OpenAI" },
+      { start: 58, label: "00:58", title: "06 · 独立学术写作工作台", desc: "主图驱动分章成稿、关联高亮论据、Crossref/PubMed 核验导 Word" },
+      { start: 67, label: "01:07", title: "07 · 命令面板 · WebDAV 加密同步", desc: "Ctrl+K 命令流、浅深主题联动、AI 与密钥 AES-256 同步即用与镜像升级" },
+      { start: 79, label: "01:19", title: "尾声 · 本地优先与开源", desc: "资料完全保存在本机，开源免费与 GitHub 地址" }
     ];
 
     const video = document.getElementById("demoVideo");

@@ -41,37 +41,34 @@
 
 <div align="center">
 
-<a href="https://bioinfoxp.github.io/PaperDesk/" title="点击在线播放 PaperDesk 1080p 60fps 全景功能演示视频（支持 12 章节一键跳转）">
-  <img src="docs/media/video-cover.png" alt="PaperDesk 全景功能演示视频封面" width="100%" />
+<a href="https://bioinfoxp.github.io/PaperDesk/" title="点击在线播放 PaperDesk v0.8.13 1080p 60fps 功能演示宣传片（01:29）">
+  <img src="docs/media/video-cover.png" alt="PaperDesk v0.8.13 功能演示宣传片封面" width="100%" />
 </a>
 
 <p>
   <sub>
-    🎬 <a href="https://bioinfoxp.github.io/PaperDesk/"><strong>点击直接在线播放（1080p · 60fps · 支持倍速与章节跳转）</strong></a>
+    🎬 <a href="https://bioinfoxp.github.io/PaperDesk/"><strong>点击直接在线播放（01:29 · 1080p 60fps · 支持倍速与章节跳转）</strong></a>
     &nbsp;|&nbsp;
-    ⬇️ <a href="https://github.com/BioinfoXP/PaperDesk/raw/master/docs/media/PaperDesk-v0.8.0-intro-zh.mp4"><strong>直接下载 MP4 原片</strong></a>
+    ⬇️ <a href="https://github.com/BioinfoXP/PaperDesk/raw/master/docs/media/PaperDesk-v0.8.13-intro-zh.mp4"><strong>直接下载 MP4 原片</strong></a>
   </sub>
 </p>
 
 </div>
 
 <details>
-<summary><strong>📑 展开视频章节目录（03:56 全功能导览）</strong></summary>
+<summary><strong>📑 展开视频章节目录（01:29 精炼全功能导览）</strong></summary>
 
 | 时间段 | 章节 | 演示内容 |
 | :---: | :--- | :--- |
-| `00:00 – 00:18` | **开场全景导览** | PaperDesk 本地优先定位与 9 大核心模块全景 |
-| `00:18 – 00:38` | **01 · 现代文献库管理** | macOS 极简界面、未读/在读/已读三态、智能视图、期刊徽标、多标签筛选、补充材料自动缩进 |
-| `00:38 – 00:57` | **02 · 查重合并与自动化** | DOI/标题查重与无损合并、DOI 自动补全、Watch Folder 监控导入、BibTeX/RIS 与 Obsidian 导出 |
-| `00:57 – 01:15` | **03 · 整篇 AI 速读与队列** | 首屏五维结构化整篇 AI 速读卡片、多篇论文后台批量解析队列（暂停/继续/跳过） |
-| `01:15 – 01:36` | **04 · 结论前置逐图精读** | 自动提取高清 Figure、原图无损缩放与裁切校正、核心结论前置、`A–Z` 自然排序与断点续跑 |
-| `01:36 – 01:59` | **05 · PDF 划词翻译与荧光笔** | 页码记忆、`Ctrl+T` 悬浮流式学术翻译、`Ctrl+H` 四色荧光笔护原件、`Ctrl+Shift+A` 标注抽屉与 FTS5 检索 |
-| `01:59 – 02:19` | **06 · 单图 AI 深度问答** | 每图独立多轮对话、自动附带原图/图注/正文、支持粘贴局部截图追问、一键追加到本图笔记 |
-| `02:19 – 02:39` | **07 · 跨文献多轮综合问答** | 最多勾选 20 篇横向对比、自动引入速读与荧光笔高亮、结论标明 `[文献1]` 出处、导出 Markdown |
-| `02:39 – 03:06` | **08 · DeepSeek V4 与多模型** | DeepSeek 官方实时同步（`deepseek-flash` 视觉 + `deepseek-v4-pro` 推理）、思考强度、分任务路由与加密 |
-| `03:06 – 03:27` | **09 · 独立学术写作工作台** | 主图/补图驱动分章成稿、荧光笔高亮直通写作论据、Crossref/PubMed 核验引文、一键导出 Word |
-| `03:27 – 03:46` | **10 · Ctrl+K · 深色 · WebDAV** | 全局命令面板、Apple Graphite 深色模式横扫切换、WebDAV 三方自动合并与 60s 防抖推送 |
-| `03:46 – 03:56` | **尾声 · 本地优先与开源** | 全部数据保存在本机，开源地址与作者信息 |
+| `00:00 – 00:07` | **开场导览 · v0.8.13** | Local-First 科研文献与写作工作台定位与核心模块全景 |
+| `00:07 – 00:17` | **01 · 现代文献库与自动化** | 三态进度、多标签筛选、补充材料自动挂靠、查重合并、DOI 补全与监控入库 |
+| `00:17 – 00:28` | **02 · 整篇速读与逐图精读** | 五维整篇 AI 速读、后台解析队列、自动提取高清 Figure 与结论前置 A–Z 逐子图核对 |
+| `00:28 – 00:38` | **03 · PDF 划词翻译与荧光笔** | 页码记忆、可拖动悬浮条、`Ctrl+T` 秒级流式翻译一键存笔记、`Ctrl+H` 四色高亮与 FTS5 检索 |
+| `00:38 – 00:49` | **04 · 单图与跨文献 AI 问答** | 单图独立多轮对话（支持粘贴截图追问）、最多 20 篇跨文献横向对比并标明出处 |
+| `00:49 – 00:58` | **05 · DeepSeek V4 与多模型** | DeepSeek 官方实时同步、视觉读图与推理自动分流、兼容 ChatGPT 与 OpenAI 兼容接口 |
+| `00:58 – 01:07` | **06 · 独立学术写作工作台** | 主图驱动分章成稿、关联文献高亮作论据、Crossref/PubMed 引文核验与一键导出 Word |
+| `01:07 – 01:19` | **07 · 命令面板 · WebDAV 加密同步** | `Ctrl+K` 全局命令、浅深主题联动、WebDAV 三方合并、AI 与密钥 AES-256 端到端加密（同步即用）与镜像升级 |
+| `01:19 – 01:29` | **尾声 · 本地优先与开源** | 数据完全保存在本机，开源免费与 GitHub 地址 |
 
 </details>
 
