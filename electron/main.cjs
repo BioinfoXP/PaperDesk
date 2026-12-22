@@ -39,6 +39,25 @@ const root = path.resolve(
 );
 fs.mkdirSync(root, { recursive: true });
 app.setName("PaperDesk");
+if (process.platform === "win32") {
+  app.setAppUserModelId("local.paperdesk.desktop");
+}
+function resolveAppIcon() {
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, "assets", "icon.ico") : "",
+    path.join(__dirname, "..", "assets", "icon.png"),
+    path.join(__dirname, "..", "assets", "icon.ico"),
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (!fs.existsSync(p)) continue;
+    if (p.endsWith(".ico") && !p.includes(".asar")) return p;
+    try {
+      const img = nativeImage.createFromPath(p);
+      if (img && !img.isEmpty()) return img;
+    } catch {}
+  }
+  return path.join(__dirname, "..", "assets", "icon.ico");
+}
 app.setPath("userData", path.join(root, "runtime"));
 protocol.registerSchemesAsPrivileged([
   {
@@ -1652,7 +1671,7 @@ async function start() {
     frame: false,
     title: "PaperDesk · 文献工作台",
     backgroundColor: "#f5f5f7",
-    icon: path.join(__dirname, "..", "assets", "icon.ico"),
+    icon: resolveAppIcon(),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),

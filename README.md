@@ -9,7 +9,7 @@
 *Local-First 科研文献管理 · 结论前置逐图精读 · PDF 悬浮划词翻译与四色荧光笔 · 单图/跨文献 AI 问答 · 独立学术写作工作台*
 
 <p>
-  <a href="https://github.com/BioinfoXP/PaperDesk"><img src="https://img.shields.io/badge/Version-0.8.15-007aff?style=flat-square" alt="Version" /></a>
+  <a href="https://github.com/BioinfoXP/PaperDesk"><img src="https://img.shields.io/badge/Version-0.8.16-007aff?style=flat-square" alt="Version" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-3a3a3c?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Stack-Electron%20%2B%20React%20%2B%20PyMuPDF-1c1c1e?style=flat-square" alt="Stack" />
   <img src="https://img.shields.io/badge/AI-DeepSeek%20V4%20%7C%20ChatGPT%20%7C%20OpenAI%20API-10b981?style=flat-square" alt="AI" />
@@ -19,7 +19,7 @@
 
 <p>
   <a href="https://github.com/BioinfoXP/PaperDesk/releases/latest">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E5%85%8D%E5%AE%89%E8%A3%85%E4%BE%BF%E6%90%BA%E7%89%88%20(v0.8.15)-007aff?style=for-the-badge" alt="下载 Windows x64 免安装便携版" />
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20%E4%B8%8B%E8%BD%BD%20Windows%20x64%20%E5%85%8D%E5%AE%89%E8%A3%85%E4%BE%BF%E6%90%BA%E7%89%88%20(v0.8.16)-007aff?style=for-the-badge" alt="下载 Windows x64 免安装便携版" />
   </a>
 </p>
 

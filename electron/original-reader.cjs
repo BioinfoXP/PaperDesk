@@ -1145,7 +1145,13 @@ class OriginalReader {
         skipTaskbar: false,
         backgroundColor: "#2b2d30",
         autoHideMenuBar: true,
-        icon: path.join(__dirname, "..", "assets", "icon.ico"),
+        icon: (() => {
+          const unpacked = process.resourcesPath ? path.join(process.resourcesPath, "assets", "icon.ico") : "";
+          if (unpacked && fs.existsSync(unpacked)) return unpacked;
+          const png = path.join(__dirname, "..", "assets", "icon.png");
+          if (fs.existsSync(png)) return png;
+          return path.join(__dirname, "..", "assets", "icon.ico");
+        })(),
         webPreferences: {
           sandbox: true,
           contextIsolation: true,

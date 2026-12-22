@@ -1,6 +1,6 @@
 {
   "name": "paperdesk",
-  "version": "0.8.15",
+  "version": "0.8.16",
   "private": true,
   "description": "Local literature library and figure reading workbench",
   "author": {
@@ -57,7 +57,8 @@
       "dist/**/*",
       "package.json",
       "licenses/**/*",
-      "assets/icon.ico"
+      "assets/icon.ico",
+      "assets/icon.png"
     ],
     "extraResources": [
       {

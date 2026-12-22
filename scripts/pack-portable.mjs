@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -74,9 +74,61 @@ try {
   fs.cpSync(electronDist, outDir, { recursive: true });
 
   // Rename electron.exe -> PaperDesk.exe & remove default_app.asar
-  fs.renameSync(path.join(outDir, "electron.exe"), path.join(outDir, "PaperDesk.exe"));
+  const exePath = path.join(outDir, "PaperDesk.exe");
+  fs.renameSync(path.join(outDir, "electron.exe"), exePath);
   const defaultAsar = path.join(outDir, "resources", "default_app.asar");
   if (fs.existsSync(defaultAsar)) fs.rmSync(defaultAsar, { force: true });
+
+  // Stamp PaperDesk dark-green book icon & PE metadata directly onto PaperDesk.exe
+  const icoPath = path.join(root, "assets", "icon.ico");
+  const rceditCandidates = [
+    path.join(root, "node_modules", "electron-winstaller", "vendor", "rcedit.exe"),
+    path.join(root, "node_modules", "rcedit", "bin", "rcedit-x64.exe"),
+    path.join(root, "node_modules", "rcedit", "bin", "rcedit.exe"),
+  ];
+  const rceditBin = rceditCandidates.find((p) => fs.existsSync(p));
+  if (process.platform === "win32") {
+    if (!rceditBin) throw new Error("rcedit.exe not found; cannot stamp PaperDesk.exe icon");
+    if (!fs.existsSync(icoPath)) throw new Error("assets/icon.ico not found");
+    const winVer = version.split("-")[0].split(".").concat(["0", "0", "0"]).slice(0, 4).join(".");
+    // rcedit.exe uses ANSI Win32 APIs and fails on non-ASCII paths (e.g. Chinese folder names);
+    // stage exe + ico in an ASCII temp directory, stamp there, then copy back.
+    const stampDir = fs.mkdtempSync(path.join(os.tmpdir(), "paperdesk-rcedit-"));
+    try {
+      const tmpExe = path.join(stampDir, "PaperDesk.exe");
+      const tmpIco = path.join(stampDir, "icon.ico");
+      const tmpRc = path.join(stampDir, "rcedit.exe");
+      fs.copyFileSync(exePath, tmpExe);
+      fs.copyFileSync(icoPath, tmpIco);
+      fs.copyFileSync(rceditBin, tmpRc);
+      execFileSync(
+        tmpRc,
+        [
+          tmpExe,
+          "--set-icon", tmpIco,
+          "--set-file-version", winVer,
+          "--set-product-version", winVer,
+          "--set-version-string", "ProductName", "PaperDesk",
+          "--set-version-string", "FileDescription", "PaperDesk Literature & Figure Workbench",
+          "--set-version-string", "CompanyName", "Peng Xia",
+          "--set-version-string", "OriginalFilename", "PaperDesk.exe",
+          "--set-version-string", "InternalName", "PaperDesk",
+        ],
+        { stdio: "inherit" },
+      );
+      fs.copyFileSync(tmpExe, exePath);
+    } finally {
+      fs.rmSync(stampDir, { recursive: true, force: true });
+    }
+  }
+
+  // Copy unpacked icon assets into resources/assets for reliable Windows LoadImage/Taskbar icon
+  const resAssets = path.join(outDir, "resources", "assets");
+  fs.mkdirSync(resAssets, { recursive: true });
+  for (const iconFile of ["icon.ico", "icon.png"]) {
+    const src = path.join(root, "assets", iconFile);
+    if (fs.existsSync(src)) fs.copyFileSync(src, path.join(resAssets, iconFile));
+  }
 
   // Pack app.asar cleanly via @electron/asar
   const asarOut = path.join(outDir, "resources", "app.asar");
