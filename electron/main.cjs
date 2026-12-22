@@ -1771,8 +1771,8 @@ async function runUpdateCheck({ silent = false } = {}) {
       error: "",
       lastCheckedAt: Date.now(),
     });
-    const pref = getUpdaterPrefs();
-    if (info.hasUpdate && info.downloadUrl && pref.autoDownload && app.isPackaged && nextStatus === "available") {
+    const latestPref = getUpdaterPrefs();
+    if (info.hasUpdate && info.downloadUrl && latestPref.autoDownload && app.isPackaged && nextStatus === "available") {
       runUpdateDownload({ autoApply: false }).catch(() => {});
     }
     return buildUpdaterSnapshot();
