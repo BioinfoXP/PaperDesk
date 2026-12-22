@@ -419,27 +419,46 @@ class AI {
     ];
     if (signal) deadlineSignals.unshift(signal);
     const deadlineSignal = AbortSignal.any(deadlineSignals);
-    const response = await fetch(
+    const endpoint =
       route.baseURL.replace(/\/$/, "") +
-        (responses ? "/responses" : "/chat/completions"),
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: "Bearer " + this.key(route.keyKind),
-        },
-        body: JSON.stringify(body),
-        signal: deadlineSignal,
-        redirect: "error",
-      },
-    ).catch((e) => {
-      if (signal?.aborted) throw e;
-      const error = e.name === "TimeoutError" || deadlineSignal.aborted
-        ? streamError("request_timeout", "模型服务在返回 HTTP 响应前超时。", true)
-        : streamError("network_error", "这次模型请求在收到服务端响应前断开。", true);
-      error.requestStage = "before_response";
-      throw error;
-    });
+      (responses ? "/responses" : "/chat/completions");
+    const authHeader = "Bearer " + this.key(route.keyKind);
+    const payloadStr = JSON.stringify(body);
+    let response = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        signal?.throwIfAborted();
+        await new Promise((r) => setTimeout(r, 900));
+        signal?.throwIfAborted();
+      }
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: authHeader,
+          },
+          body: payloadStr,
+          signal: deadlineSignal,
+          redirect: "error",
+        });
+        if (attempt === 0 && [502, 503, 504].includes(res.status) && !signal?.aborted) {
+          await res.body?.cancel?.().catch(() => {});
+          continue;
+        }
+        response = res;
+        break;
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        const isTimeout = e.name === "TimeoutError" || deadlineSignal.aborted;
+        if (attempt === 0 && !isTimeout) continue;
+        const error = isTimeout
+          ? streamError("request_timeout", "模型服务在返回 HTTP 响应前超时。", true)
+          : streamError("network_error", "这次模型请求在收到服务端响应前断开。", true);
+        error.requestStage = "before_response";
+        throw error;
+      }
+    }
     if (!response.ok) {
       let code = "", detail = "";
       try {

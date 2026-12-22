@@ -549,16 +549,22 @@ async function backup() {
     fs.copyFileSync(store.file, snapshot);
     const zip = new ZipFile();
     zip.addFile(snapshot, "library.sqlite");
+    const isCacheFile = (name) =>
+      /^(?:figure-raster-v2-[a-f0-9]+\.png|page-\d+\.png|annotated(?:-[a-f0-9]+)?(?:\.tmp)?\.pdf|annotated\.sig)$/i.test(
+        name,
+      );
     const addDirectory = (dir, base = library, prefix = "library") => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const file = path.join(dir, entry.name);
         if (entry.isSymbolicLink()) continue;
         if (entry.isDirectory()) addDirectory(file, base, prefix);
-        else
+        else {
+          if (prefix === "library" && isCacheFile(entry.name)) continue;
           zip.addFile(
             file,
             prefix + "/" + path.relative(base, file).replace(/\\/g, "/"),
           );
+        }
       }
     };
     if (fs.existsSync(library)) addDirectory(library);
@@ -1361,7 +1367,7 @@ async function start() {
           null,
           controller.signal,
           () => {},
-          { taskType: "light" },
+          { taskType: "light", reasoningEffort: "none" },
         );
         store.figure(id, fid, { captionTranslation: t });
         return enriched(id);
@@ -1379,7 +1385,41 @@ async function start() {
         store.native.exec("INSERT INTO search_sections(search_sections) VALUES('optimize')");
       } catch {}
       const dbStats = store.compact();
-      return { ...dbStats, ...writingStats };
+      let cleanedCacheFiles = 0;
+      let cleanedCacheBytes = 0;
+      const libDir = path.join(root, "library");
+      if (fs.existsSync(libDir)) {
+        const cacheRe = /^(?:figure-raster-v2-[a-f0-9]+\.png|page-\d+\.png|annotated(?:-[a-f0-9]+)?(?:\.tmp)?\.pdf|annotated\.sig)$/i;
+        for (const ent of fs.readdirSync(libDir, { withFileTypes: true })) {
+          if (!ent.isDirectory()) continue;
+          const docOpen = originalReader?.windows?.has(ent.name);
+          const sub = path.join(libDir, ent.name);
+          try {
+            for (const fname of fs.readdirSync(sub)) {
+              if (!cacheRe.test(fname)) continue;
+              if (docOpen && /^annotated(?:-[a-f0-9]+)?\.pdf$/i.test(fname)) continue;
+              const full = path.join(sub, fname);
+              try {
+                const sz = fs.statSync(full).size;
+                fs.rmSync(full, { force: true });
+                cleanedCacheFiles++;
+                cleanedCacheBytes += sz;
+              } catch {}
+            }
+          } catch {}
+        }
+      }
+      return {
+        ...dbStats,
+        ...writingStats,
+        cleanedCacheFiles,
+        cleanedCacheBytes,
+        reclaimedBytes: (dbStats.reclaimedBytes || 0) + cleanedCacheBytes,
+      };
+    },
+    syncTheme: (resolved) => {
+      originalReader?.broadcastTheme?.(resolved === "dark" ? "dark" : "light");
+      return true;
     },
     lookupMetadata: (query) => lookupMetadata(query),
     setPreference: (key, value) => {
@@ -1709,9 +1749,13 @@ async function runUpdateCheck({ silent = false } = {}) {
   }
   setUpdateRuntime({ status: "checking", error: "" });
   try {
+    const pref = getUpdaterPrefs();
     const info = await checkForUpdates({
       currentVersion: app.getVersion(),
       repo: DEFAULT_REPO,
+      useMirror: pref.useMirror,
+      customMirror: pref.customMirror,
+      mirrors: DEFAULT_MIRRORS,
       fetchImpl: (u, opts) => net.fetch(u, opts),
     });
     const nextStatus = info.hasUpdate

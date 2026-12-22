@@ -334,9 +334,22 @@ function App() {
   };
   useEffect(() => {
     execute(refresh);
-    return api.onEvent((e) => {
+    let libraryRefreshTimer = null;
+    const scheduleLibraryRefresh = () => {
+      if (libraryRefreshTimer) return;
+      libraryRefreshTimer = setTimeout(() => {
+        libraryRefreshTimer = null;
+        refresh();
+        refreshDoc();
+      }, 220);
+    };
+    const off = api.onEvent((e) => {
       if (e.type === "import") setProgress(e);
       if (e.type === "importDone") {
+        if (libraryRefreshTimer) {
+          clearTimeout(libraryRefreshTimer);
+          libraryRefreshTimer = null;
+        }
         setProgress(null);
         refresh();
         if (e.report.added.length) select(e.report.added[0]);
@@ -348,8 +361,7 @@ function App() {
         );
       }
       if (e.type === "library") {
-        refresh();
-        refreshDoc();
+        scheduleLibraryRefresh();
       }
       if (e.type === "syncStatus" && e.status === "done") refreshDoc();
       if (e.type === "configSynced") {
@@ -381,6 +393,10 @@ function App() {
           [e.figureId]: ((x[e.figureId] || "") + e.delta).slice(-3000),
         }));
     });
+    return () => {
+      if (libraryRefreshTimer) clearTimeout(libraryRefreshTimer);
+      off?.();
+    };
   }, []);
   useEffect(() => {
     const t = setTimeout(() => execute(refresh), 180);
@@ -3944,6 +3960,7 @@ function SettingsModal({ boot, initialTab = "ai", onClose, onOpenDuplicates, exe
                     const savedMB = ((res?.reclaimedBytes || 0) / 1048576).toFixed(2);
                     const nowMB = ((res?.afterBytes || 0) / 1048576).toFixed(2);
                     const extras = [
+                      res?.cleanedCacheFiles ? `清理 ${res.cleanedCacheFiles} 个旧缓存图/临时文件（${((res.cleanedCacheBytes || 0) / 1048576).toFixed(2)} MB）` : "",
                       res?.squashedTaskRevisions ? `合并清理 ${res.squashedTaskRevisions} 条写作流式冗余版本` : "",
                       res?.orphansRemoved ? `清理 ${res.orphansRemoved} 条孤立历史` : "",
                     ].filter(Boolean).join("，");

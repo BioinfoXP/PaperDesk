@@ -144,49 +144,132 @@ async function computeFileSha256(filePath) {
 async function checkForUpdates({
   currentVersion,
   repo = DEFAULT_REPO,
+  useMirror = true,
+  customMirror = "",
+  mirrors = DEFAULT_MIRRORS,
   fetchImpl = globalThis.fetch,
   signal,
 } = {}) {
-  const url = `https://api.github.com/repos/${repo}/releases/latest`;
-  const resp = await fetchImpl(url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      "User-Agent": `PaperDesk/${currentVersion || "0.0.0"}`,
-    },
-    signal,
-  });
-  if (resp.status === 404) {
-    return {
-      hasUpdate: false,
-      currentVersion,
-      latestVersion: currentVersion,
-      releaseUrl: `https://github.com/${repo}/releases`,
-      notes: "",
-      message: "GitHub 暂未发布新版本",
-    };
-  }
-  if (!resp.ok) {
-    throw new Error(`检查更新失败（GitHub 返回 ${resp.status}）`);
-  }
-  const rel = await resp.json();
-  const tagName = String(rel.tag_name || "").trim();
-  const latestVersion = tagName.replace(/^v/i, "") || currentVersion;
-  const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
-  const { asset, sha256Asset } = selectReleaseAsset(rel.assets);
-  return {
-    hasUpdate,
-    currentVersion,
-    latestVersion,
-    tagName: tagName || `v${latestVersion}`,
-    releaseName: rel.name || tagName || `v${latestVersion}`,
-    notes: String(rel.body || "").trim(),
-    publishedAt: rel.published_at || "",
-    releaseUrl: rel.html_url || `https://github.com/${repo}/releases`,
-    downloadUrl: asset?.browser_download_url || "",
-    assetName: asset?.name || "",
-    assetSize: Number(asset?.size || 0),
-    sha256Url: sha256Asset?.browser_download_url || "",
+  const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": `PaperDesk/${currentVersion || "0.0.0"}`,
   };
+  const apiCandidates = [{ url: apiUrl, label: "GitHub 直连" }];
+  if (useMirror) {
+    for (const c of buildMirrorUrls(apiUrl, { useMirror: true, customMirror, mirrors })) {
+      if (c.url !== apiUrl && !apiCandidates.some((x) => x.url === c.url)) {
+        apiCandidates.push({ url: c.url, label: c.label });
+      }
+    }
+  }
+  let lastError = null;
+  for (const cand of apiCandidates) {
+    if (signal?.aborted) throw Object.assign(new Error("已取消检查更新"), { name: "AbortError" });
+    const reqSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+      : AbortSignal.timeout(10000);
+    try {
+      const resp = await fetchImpl(cand.url, { headers, redirect: "follow", signal: reqSignal });
+      if (resp.status === 404) {
+        return {
+          hasUpdate: false,
+          currentVersion,
+          latestVersion: currentVersion,
+          releaseUrl: `https://github.com/${repo}/releases`,
+          notes: "",
+          message: "GitHub 暂未发布新版本",
+        };
+      }
+      if (!resp.ok) {
+        await resp.body?.cancel?.().catch(() => {});
+        lastError = new Error(`检查更新失败（${cand.label} 返回 HTTP ${resp.status}）`);
+        continue;
+      }
+      const rel = await resp.json();
+      if (!rel || typeof rel !== "object" || !rel.tag_name) {
+        lastError = new Error(`检查更新失败（${cand.label} 返回数据格式无效）`);
+        continue;
+      }
+      const tagName = String(rel.tag_name || "").trim();
+      const latestVersion = tagName.replace(/^v/i, "") || currentVersion;
+      const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
+      const { asset, sha256Asset } = selectReleaseAsset(rel.assets);
+      return {
+        hasUpdate,
+        currentVersion,
+        latestVersion,
+        tagName: tagName || `v${latestVersion}`,
+        releaseName: rel.name || tagName || `v${latestVersion}`,
+        notes: String(rel.body || "").trim(),
+        publishedAt: rel.published_at || "",
+        releaseUrl: rel.html_url || `https://github.com/${repo}/releases`,
+        downloadUrl: asset?.browser_download_url || "",
+        assetName: asset?.name || "",
+        assetSize: Number(asset?.size || 0),
+        sha256Url: sha256Asset?.browser_download_url || "",
+        checkSource: cand.label,
+      };
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      lastError = new Error(`检查更新失败（${cand.label}：${e?.message || "网络异常"}）`);
+    }
+  }
+
+  // Fallback when GitHub API is rate-limited (403) or unreachable: inspect releases/latest redirect or HTML.
+  const latestPage = `https://github.com/${repo}/releases/latest`;
+  const pageCandidates = useMirror
+    ? buildMirrorUrls(latestPage, { useMirror: true, customMirror, mirrors })
+    : [{ url: latestPage, label: "GitHub 直连" }];
+  for (const cand of pageCandidates) {
+    if (signal?.aborted) throw Object.assign(new Error("已取消检查更新"), { name: "AbortError" });
+    const reqSignal = signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+      : AbortSignal.timeout(10000);
+    try {
+      const resp = await fetchImpl(cand.url, {
+        headers: { "User-Agent": `PaperDesk/${currentVersion || "0.0.0"}` },
+        redirect: "follow",
+        signal: reqSignal,
+      });
+      if (!resp.ok) {
+        await resp.body?.cancel?.().catch(() => {});
+        continue;
+      }
+      let tagMatch = String(resp.url || "").match(/\/releases\/tag\/(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/i);
+      if (!tagMatch) {
+        const html = (await resp.text()).slice(0, 60000);
+        tagMatch = html.match(/\/releases\/tag\/(v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/i);
+      } else {
+        await resp.body?.cancel?.().catch(() => {});
+      }
+      if (tagMatch) {
+        const tagName = tagMatch[1];
+        const latestVersion = tagName.replace(/^v/i, "");
+        const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
+        const assetName = `PaperDesk-${latestVersion}-Windows-x64.zip`;
+        const dlBase = `https://github.com/${repo}/releases/download/${tagName}`;
+        return {
+          hasUpdate,
+          currentVersion,
+          latestVersion,
+          tagName,
+          releaseName: `PaperDesk ${tagName}`,
+          notes: "",
+          publishedAt: "",
+          releaseUrl: `https://github.com/${repo}/releases/tag/${tagName}`,
+          downloadUrl: `${dlBase}/${assetName}`,
+          assetName,
+          assetSize: 0,
+          sha256Url: `${dlBase}/${assetName}.sha256`,
+          checkSource: `${cand.label}（页面兜底）`,
+        };
+      }
+    } catch (e) {
+      if (signal?.aborted) throw e;
+    }
+  }
+  throw lastError || new Error("无法连接 GitHub 检查更新");
 }
 
 function locateExtractedAppRoot(extractDir) {

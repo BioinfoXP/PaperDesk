@@ -44,6 +44,7 @@ class OriginalReader {
     this.windows = /* @__PURE__ */ new Map();
     this.finders = /* @__PURE__ */ new Map();
     this.popups = /* @__PURE__ */ new Map();
+    this.popupExpanded = /* @__PURE__ */ new Map();
     this.drawers = /* @__PURE__ */ new Map();
     this.docks = /* @__PURE__ */ new Map();
     this.dockStates = /* @__PURE__ */ new Map();
@@ -142,6 +143,8 @@ class OriginalReader {
       const w = Math.max(260, Math.min(460, Math.round(Number(size.width) || 310)));
       const maxH = reader && !reader.isDestroyed() ? Math.max(140, Math.min(380, reader.getBounds().height - 64)) : 380;
       const h = Math.max(46, Math.min(maxH, Math.round(Number(size.height) || 48)));
+      if (w >= 360 || h >= 120) this.popupExpanded.set(id, true);
+      else this.popupExpanded.set(id, false);
       const pb = popup.getBounds();
       let x = pb.x,
         y = pb.y;
@@ -183,6 +186,13 @@ class OriginalReader {
     ipcMain.handle("paperdesk:pdf-assist-highlight", async (event, payload) => {
       const { id } = resolvePopup(event);
       return this.addHighlightAndRefresh(id, payload);
+    });
+
+    ipcMain.handle("paperdesk:pdf-assist-save-note", async (event, payload) => {
+      const { id } = resolvePopup(event);
+      const ok = this.appendToNote(id, payload || {});
+      this.showToast(id, "✓ 已存入文章笔记");
+      return ok;
     });
 
     const resolveDrawer = (event) => {
@@ -316,6 +326,25 @@ class OriginalReader {
     return drawer;
   }
 
+  broadcastTheme(theme) {
+    const resolved = theme === "dark" ? "dark" : "light";
+    for (const dock of this.docks.values()) {
+      if (dock && !dock.isDestroyed()) {
+        try { dock.webContents.send("paperdesk:pdf-dock-init", { theme: resolved }); } catch {}
+      }
+    }
+    for (const drawer of this.drawers.values()) {
+      if (drawer && !drawer.isDestroyed()) {
+        try { drawer.webContents.send("paperdesk:pdf-drawer-update", { theme: resolved }); } catch {}
+      }
+    }
+    for (const popup of this.popups.values()) {
+      if (popup && !popup.isDestroyed()) {
+        try { popup.webContents.send("paperdesk:pdf-assist-event", { type: "theme", theme: resolved }); } catch {}
+      }
+    }
+  }
+
   async currentTheme() {
     try {
       const mainWin = this.owner?.();
@@ -431,12 +460,26 @@ class OriginalReader {
     return true;
   }
 
-  annotatedPath(id) {
-    return path.join(this.root, "library", id, "annotated.pdf");
+  annotatedPath(id, sig = "") {
+    const suffix = sig ? `-${String(sig).slice(0, 12)}` : "";
+    return path.join(this.root, "library", id, `annotated${suffix}.pdf`);
   }
 
   annotatedSigPath(id) {
     return path.join(this.root, "library", id, "annotated.sig");
+  }
+
+  cleanupOldAnnotated(id, keepBase = "") {
+    const dir = path.join(this.root, "library", id);
+    try {
+      for (const name of fs.readdirSync(dir)) {
+        if (!/^annotated(?:-[a-f0-9]+)?(?:\.tmp)?\.pdf$/i.test(name)) continue;
+        if (keepBase && name === keepBase) continue;
+        try {
+          fs.rmSync(path.join(dir, name), { force: true });
+        } catch {}
+      }
+    } catch {}
   }
 
   async fastVerifiedOriginal(doc) {
@@ -470,10 +513,9 @@ class OriginalReader {
     const doc = this.store.get(id);
     const src = await this.fastVerifiedOriginal(doc);
     const list = this.annotations(id);
-    const out = this.annotatedPath(id);
     const sigFile = this.annotatedSigPath(id);
     if (!list.length || !this.worker) {
-      try { fs.rmSync(out, { force: true }); } catch {}
+      this.cleanupOldAnnotated(id, "");
       try { fs.rmSync(sigFile, { force: true }); } catch {}
       return { file: src, annotated: false };
     }
@@ -487,8 +529,10 @@ class OriginalReader {
     const sig = createHash("sha256")
       .update(JSON.stringify([st.size, st.mtimeMs, payload]))
       .digest("hex");
+    // Versioned filename avoids Windows file-lock collisions when Chromium PDF viewer holds the previous file open!
+    const out = this.annotatedPath(id, sig);
     try {
-      if (fs.existsSync(out) && fs.readFileSync(sigFile, "utf8").trim() === sig) {
+      if (fs.existsSync(out) && fs.statSync(out).size > 0) {
         return { file: out, annotated: true };
       }
     } catch {}
@@ -499,6 +543,7 @@ class OriginalReader {
       annotations: payload,
     });
     try { fs.writeFileSync(sigFile, sig, "utf8"); } catch {}
+    this.cleanupOldAnnotated(id, path.basename(out));
     return { file: out, annotated: true };
   }
 
@@ -647,6 +692,7 @@ class OriginalReader {
           (delta) => send({ type: "translateDelta", requestId, delta }),
           {
             taskType: "light",
+            reasoningEffort: "none",
             timeoutMs: 180000,
             onReasoning: () =>
               send({ type: "translateDelta", requestId, delta: "", reasoning: true }),
@@ -697,6 +743,7 @@ class OriginalReader {
     };
 
     let popup = this.popups.get(id);
+    this.popupExpanded.set(id, !!autoTranslate);
     if (popup && !popup.isDestroyed()) {
       this.cancelTranslate(id);
       popup.setBounds({ x: px, y: py, width, height });
@@ -728,15 +775,16 @@ class OriginalReader {
     this.popups.set(id, popup);
     popup.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     popup.webContents.on("will-navigate", (e) => e.preventDefault());
-    // Dismiss cleanly when user clicks back into the PDF (unless actively streaming)
+    // Dismiss compact action pill on blur, but keep expanded translation results open until user closes or presses Esc.
     popup.on("blur", () => {
-      if (!this.translateJobs.has(id) && !popup.isDestroyed()) {
+      if (!this.translateJobs.has(id) && !this.popupExpanded.get(id) && !popup.isDestroyed()) {
         popup.destroy();
       }
     });
     popup.on("closed", () => {
       this.cancelTranslate(id);
       this.popups.delete(id);
+      this.popupExpanded.delete(id);
     });
     await popup.loadFile(path.join(__dirname, "pdf-assist.html"));
     popup.show();
@@ -940,11 +988,19 @@ class OriginalReader {
     const idx = [...this.docks.values()].filter((w) => w && !w.isDestroyed()).length;
     const width = 326;
     const height = 42;
-    const savedPos = prev.customPos;
-    const initX = savedPos && Number.isFinite(savedPos.x) ? savedPos.x : mb.x + 14;
-    const initY = savedPos && Number.isFinite(savedPos.y)
+    const savedGlobalPos = this.store?.prefs?.().pdfDockPos;
+    const savedPos = prev.customPos || (savedGlobalPos && Number.isFinite(savedGlobalPos.x) && Number.isFinite(savedGlobalPos.y) ? savedGlobalPos : null);
+    let initX = savedPos ? savedPos.x : mb.x + 14;
+    let initY = savedPos
       ? savedPos.y
       : Math.max(12, mb.y + mb.height - 14 - height - idx * (height + 8));
+    try {
+      const wa = electronScreen?.getDisplayMatching({ x: initX, y: initY, width, height })?.workArea;
+      if (wa) {
+        initX = Math.max(wa.x + 4, Math.min(initX, wa.x + wa.width - width - 4));
+        initY = Math.max(wa.y + 4, Math.min(initY, wa.y + wa.height - height - 4));
+      }
+    } catch {}
     dock = new this.BrowserWindow({
       parent: mainWin && !mainWin.isDestroyed() ? mainWin : undefined,
       width,
@@ -968,12 +1024,14 @@ class OriginalReader {
       },
     });
     this.docks.set(id, dock);
-    // Remember custom dragged position so subsequent minimize/resize never snaps it back over content!
+    // Remember custom dragged position across minimizes and app restarts!
     dock.on("moved", () => {
       if (dock.isDestroyed()) return;
       const b = dock.getBounds();
+      const pos = { x: b.x, y: b.y };
       const st = this.dockStates.get(id) || {};
-      this.dockStates.set(id, { ...st, customPos: { x: b.x, y: b.y } });
+      this.dockStates.set(id, { ...st, customPos: pos });
+      try { this.store?.pref?.("pdfDockPos", pos); } catch {}
     });
     const onOwnerMove = () => this.repositionDocks();
     if (mainWin && !mainWin.isDestroyed()) {
@@ -1043,20 +1101,23 @@ class OriginalReader {
     this.rememberPage(id, initialPage);
     const { file, annotated } = await this.renderAnnotatedPdf(id);
     const origUrl = pathToFileURL(origFile).href;
-    const annUrl = pathToFileURL(this.annotatedPath(id)).href;
+    const docDirUrl = pathToFileURL(path.join(this.root, "library", id) + path.sep).href;
     const activeUrl = pathToFileURL(file).href;
     const targetPage = initialPage;
     const targetUrl = `${activeUrl}#page=${targetPage}`;
 
     const existing = this.windows.get(id);
     if (existing && !existing.isDestroyed()) {
-      if (page !== null) await existing.loadURL(targetUrl);
       if (this.docks.has(id) || this.dockStates.get(id)?.docked) {
         this.restoreFromDock(id);
       } else {
         if (existing.isMinimized()) existing.restore();
         existing.show();
         existing.focus();
+      }
+      const curBase = existing.webContents.getURL().split("#")[0].split("?")[0];
+      if (page !== null || (annotated && curBase !== activeUrl)) {
+        await existing.loadURL(targetUrl);
       }
       return { opened: true, reused: true };
     }
@@ -1219,7 +1280,10 @@ class OriginalReader {
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event, target) => {
       const base = target.split("#")[0].split("?")[0];
-      if (base !== origUrl && base !== annUrl) event.preventDefault();
+      const allowedAnn =
+        base.startsWith(docDirUrl) &&
+        /^annotated(?:-[a-f0-9]+)?\.pdf$/i.test(base.slice(docDirUrl.length));
+      if (base !== origUrl && !allowedAnn) event.preventDefault();
     });
     window.webContents.on("page-title-updated", (event) => {
       event.preventDefault();

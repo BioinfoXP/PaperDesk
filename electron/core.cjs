@@ -217,7 +217,7 @@ class Store {
     return { beforeBytes, afterBytes, reclaimedBytes: Math.max(0, beforeBytes - afterBytes) };
   }
   flush() {
-    this.native.exec("PRAGMA wal_checkpoint(FULL)");
+    this.native.exec("PRAGMA wal_checkpoint(TRUNCATE)");
   }
   close() {
     this.flush();

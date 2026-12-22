@@ -319,3 +319,62 @@ test("launchApplyScript applies updated binaries via wscript.exe while preservin
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("checkForUpdates falls back to mirror API and then releases/latest page on rate limit or network block", async () => {
+  // 1. Direct API blocked -> mirror API succeeds
+  const calls1 = [];
+  const res1 = await checkForUpdates({
+    currentVersion: "0.8.12",
+    useMirror: true,
+    mirrors: ["https://mirror.example.com/", ""],
+    fetchImpl: async (url) => {
+      calls1.push(url);
+      if (url.startsWith("https://api.github.com/")) {
+        throw new Error("ECONNRESET");
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          tag_name: "v0.8.13",
+          name: "PaperDesk v0.8.13",
+          body: "mirror release",
+          html_url: "https://github.com/BioinfoXP/PaperDesk/releases/tag/v0.8.13",
+          assets: [
+            {
+              name: "PaperDesk-0.8.13-Windows-x64.zip",
+              size: 123456,
+              browser_download_url: "https://github.com/BioinfoXP/PaperDesk/releases/download/v0.8.13/PaperDesk-0.8.13-Windows-x64.zip",
+            },
+          ],
+        }),
+      };
+    },
+  });
+  assert.equal(res1.hasUpdate, true);
+  assert.equal(res1.latestVersion, "0.8.13");
+  assert.match(res1.checkSource, /mirror\.example\.com/);
+  assert.equal(calls1.length, 2);
+
+  // 2. All API endpoints return 403 rate limit -> releases/latest redirect fallback succeeds
+  const res2 = await checkForUpdates({
+    currentVersion: "0.8.12",
+    useMirror: true,
+    mirrors: ["https://mirror.example.com/", ""],
+    fetchImpl: async (url) => {
+      if (url.includes("api.github.com")) {
+        return { ok: false, status: 403, body: null };
+      }
+      return {
+        ok: true,
+        status: 200,
+        url: "https://mirror.example.com/https://github.com/BioinfoXP/PaperDesk/releases/tag/v0.8.14",
+        body: null,
+      };
+    },
+  });
+  assert.equal(res2.hasUpdate, true);
+  assert.equal(res2.latestVersion, "0.8.14");
+  assert.equal(res2.assetName, "PaperDesk-0.8.14-Windows-x64.zip");
+  assert.match(res2.downloadUrl, /\/releases\/download\/v0\.8\.14\/PaperDesk-0\.8\.14-Windows-x64\.zip$/);
+});

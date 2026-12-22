@@ -22,8 +22,12 @@ async function fetchJson(url, fetcher = (...a) => fetch(...a)) {
   const res = await fetcher(url, {
     headers: { Accept: "application/json", "User-Agent": USER_AGENT },
     signal: AbortSignal.timeout(25000),
-    redirect: "error",
+    redirect: "follow",
   });
+  if (res.url && !/^https:\/\//i.test(res.url)) {
+    await res.body?.cancel?.().catch(() => {});
+    throw Error("元数据服务重定向到了非 HTTPS 地址");
+  }
   if (!res.ok) throw Error(`元数据服务请求失败（HTTP ${res.status}）`);
   return res.json();
 }

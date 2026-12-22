@@ -16,6 +16,7 @@ const statusText = document.getElementById("statusText");
 const resultBody = document.getElementById("resultBody");
 const stopBtn = document.getElementById("stopBtn");
 const retryBtn = document.getElementById("retryBtn");
+const saveNoteBtn = document.getElementById("saveNoteBtn");
 const copyResultBtn = document.getElementById("copyResultBtn");
 
 function cleanText(raw) {
@@ -60,6 +61,7 @@ async function startTranslate() {
   statusText.textContent = "翻译中…";
   stopBtn.hidden = false;
   retryBtn.hidden = true;
+  saveNoteBtn.disabled = true;
   copyResultBtn.disabled = true;
   fitHeight();
   try {
@@ -114,6 +116,28 @@ copyResultBtn.addEventListener("click", async () => {
   copyResultBtn.textContent = "已复制";
   setTimeout(() => { copyResultBtn.textContent = "复制译文"; }, 1200);
 });
+saveNoteBtn.addEventListener("click", async () => {
+  if (!state.quote || !state.translation) return;
+  saveNoteBtn.disabled = true;
+  try {
+    await api.saveNote({
+      quote: state.quote,
+      translation: state.translation,
+      page: state.page,
+    });
+    saveNoteBtn.textContent = "已存入";
+    setTimeout(() => {
+      saveNoteBtn.textContent = "存入笔记";
+      saveNoteBtn.disabled = !state.translation;
+    }, 1500);
+  } catch (e) {
+    saveNoteBtn.textContent = "存入失败";
+    setTimeout(() => {
+      saveNoteBtn.textContent = "存入笔记";
+      saveNoteBtn.disabled = !state.translation;
+    }, 1500);
+  }
+});
 
 document.querySelectorAll(".dot").forEach((dot) => {
   dot.addEventListener("click", () => applyHighlight(dot.dataset.color));
@@ -125,6 +149,11 @@ window.addEventListener("keydown", (e) => {
 
 api.onEvent((ev) => {
   if (!ev || typeof ev !== "object") return;
+  if (ev.type === "theme") {
+    if (ev.theme === "dark") document.documentElement.dataset.theme = "dark";
+    else delete document.documentElement.dataset.theme;
+    return;
+  }
   if (ev.type === "selection") {
     state.quote = cleanText(ev.text || "");
     state.page = ev.page || 1;
@@ -142,6 +171,7 @@ api.onEvent((ev) => {
       resultBody.className = "pop-body";
       resultBody.textContent = state.translation;
       copyResultBtn.disabled = false;
+      saveNoteBtn.disabled = false;
       fitHeight();
     }
     statusText.textContent = ev.reasoning ? "思考中…" : "翻译中…";
@@ -156,6 +186,7 @@ api.onEvent((ev) => {
       resultBody.textContent = state.translation;
     }
     copyResultBtn.disabled = !state.translation;
+    saveNoteBtn.disabled = !state.translation;
     statusText.textContent = "完成";
     fitHeight();
   } else if (ev.type === "translateError") {

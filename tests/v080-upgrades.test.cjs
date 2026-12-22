@@ -816,3 +816,138 @@ test("OriginalReader detects PDF page from quote, saves/deletes annotations, app
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("OriginalReader uses versioned annotated PDFs (lock-safe), disables thinking for fast translation, and broadcasts live theme updates", async () => {
+  const { OriginalReader } = require("../electron/original-reader.cjs");
+  const { fileHash } = require("../electron/core.cjs");
+  const dir = tmpDir("paperdesk-reader-v0813-");
+  const store = new Store(dir);
+  const id = "88888888-8888-4888-8888-888888888888";
+  const docDir = path.join(dir, "library", id);
+  fs.mkdirSync(docDir, { recursive: true });
+  const origFile = path.join(docDir, "original.pdf");
+  fs.writeFileSync(origFile, "%PDF-1.4\n% test");
+  const hash = await fileHash(origFile);
+  fs.writeFileSync(path.join(docDir, "extracted.json"), JSON.stringify({ pages: [{ page: 1, text: "Alpha beta gamma delta epsilon" }] }));
+  store.put({
+    id,
+    hash,
+    title: "Lock Safe PDF",
+    authors: "Author",
+    year: "2026",
+    doi: "",
+    filename: "orig.pdf",
+    folder: "",
+    tags: [],
+    state: "在读",
+    note: "",
+    deleted: false,
+    added: "2026-01-01T00:00:00.000Z",
+    pageCount: 2,
+    figures: [],
+    annotations: [],
+  });
+
+  let seenTranslateOpts = null;
+  const fakeAi = {
+    config: () => ({ provider: "deepseek", model: "deepseek-flash", hasDeepseekKey: true }),
+    request: async (_p, _i, _s, onDelta, opts) => {
+      seenTranslateOpts = opts;
+      onDelta("快速译文");
+      return "快速译文";
+    },
+  };
+  const fakeWorker = async (req) => {
+    if (req.op === "highlight") {
+      fs.writeFileSync(req.out, "%PDF-1.4\n% highlighted " + req.annotations.length);
+      return { ok: true, applied: req.annotations.length };
+    }
+    return { ok: true };
+  };
+  const fakeIpc = { on: () => {}, handle: () => {} };
+  try {
+    const reader = new OriginalReader({
+      root: dir,
+      store,
+      ai: fakeAi,
+      worker: fakeWorker,
+      clipboard: { readText: () => "", writeText: () => {} },
+      BrowserWindow: class {},
+      Menu: { buildFromTemplate: () => ({}) },
+      ipcMain: fakeIpc,
+      owner: () => null,
+    });
+
+    // 1. Fast translation explicitly disables reasoningEffort for sub-second streaming
+    const fakePopup = { isDestroyed: () => false, webContents: { send: () => {} } };
+    await reader.startTranslate(id, fakePopup, { text: "Alpha beta gamma", page: 1 });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(seenTranslateOpts?.reasoningEffort, "none");
+
+    // 2. Two sequential highlights produce distinct versioned annotated-<sig>.pdf files and clean the older one
+    reader.saveAnnotation(id, { quote: "Alpha beta gamma", color: "yellow", page: 1 });
+    const first = await reader.renderAnnotatedPdf(id);
+    assert.equal(first.annotated, true);
+    assert.match(path.basename(first.file), /^annotated-[a-f0-9]{12}\.pdf$/);
+    assert.ok(fs.existsSync(first.file));
+
+    reader.saveAnnotation(id, { quote: "delta epsilon", color: "blue", page: 1 });
+    const second = await reader.renderAnnotatedPdf(id);
+    assert.equal(second.annotated, true);
+    assert.notEqual(second.file, first.file);
+    assert.ok(fs.existsSync(second.file));
+    assert.equal(fs.existsSync(first.file), false, "Older unlocked annotated PDF should be cleaned up");
+
+    // 3. broadcastTheme pushes live dark/light updates to docks, drawers, and popups
+    const themeMsgs = [];
+    const makeWin = (name) => ({
+      isDestroyed: () => false,
+      webContents: { send: (ch, data) => themeMsgs.push({ name, ch, data }) },
+    });
+    reader.docks.set(id, makeWin("dock"));
+    reader.drawers.set(id, makeWin("drawer"));
+    reader.popups.set(id, makeWin("popup"));
+    reader.broadcastTheme("dark");
+    assert.equal(themeMsgs.length, 3);
+    assert.ok(themeMsgs.every((m) => m.data.theme === "dark"));
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AI.request retries transient HTTP 503 once before streaming and succeeds cleanly", async () => {
+  const dir = tmpDir("paperdesk-ai-retry-");
+  const store = new Store(dir);
+  let attempts = 0;
+  const server = http.createServer((req, res) => {
+    attempts++;
+    if (attempts === 1) {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "temporary overload" } }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write('data: {"choices":[{"delta":{"content":"恢复成功"},"finish_reason":null}]}\n\n');
+    res.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n');
+    res.write("data: [DONE]\n\n");
+    res.end();
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const ai = new AI(dir, safeMock, null, store);
+    ai.save({
+      provider: "deepseek",
+      deepseekBaseURL: `http://127.0.0.1:${server.address().port}`,
+      deepseekApiKey: "sk-test-retry",
+      model: "deepseek-flash",
+    });
+    const out = await ai.request("hi", null, new AbortController().signal, () => {}, { reasoningEffort: "none" });
+    assert.equal(out, "恢复成功");
+    assert.equal(attempts, 2);
+  } finally {
+    store.close();
+    await new Promise((r) => server.close(r));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -78,6 +78,7 @@ export function FontControls() {
       setTheme(mode);
       const resolved = mode === "auto" ? (mq?.matches ? "dark" : "light") : mode;
       document.documentElement.dataset.theme = resolved;
+      api?.syncTheme?.(resolved).catch?.(() => {});
     };
     applyTheme();
     window.addEventListener("paperdesk-theme-change", applyTheme);

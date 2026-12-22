@@ -18,6 +18,7 @@ const methods = [
   "enrichMetadataBatch",
   "exportBibliography",
   "setPreference",
+  "syncTheme",
   "searchEverything",
   "indexStatus",
   "rebuildIndex",
