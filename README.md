@@ -39,7 +39,7 @@
 
 ## 🎬 全景功能演示视频
 
-https://github.com/user-attachments/assets/6a9b593f-6915-4a7a-901d-1cf12f5cd30d
+https://github.com/user-attachments/assets/14d46888-7355-48f6-a17b-aca14dd3ef90
 
 <div align="center">
   <sub>
